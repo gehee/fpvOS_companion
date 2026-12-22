@@ -1,6 +1,6 @@
 // A stock BETAFPV P1 in the desktop app (the P1 Air, and the ground units: P1
-// HD VRX, VR04 goggles), or a stock Skyzone SteadyDigital, the same Artosyn
-// system: the fpvOS installer staged over stock's USB network
+// HD VRX, VR04 goggles), a stock Skyzone SteadyDigital or HGLRC Draco, the same
+// Artosyn system: the fpvOS installer staged over stock's USB network
 // and SSH, then started by stock's own one-shot clean mode, in place of the
 // bootloader's 5-minute recovery upload (about a minute in all). The installer
 // comes up as the recovery does (1d6b:0104, fpvOS updater, "clean RAM mode"),
@@ -34,12 +34,19 @@
 // installer from 4611b3b on reports its version, so the page takes it
 // without ?dev).
 
-// Stock's USB network, by its USB id: every P1's, and the SteadyDigital's.
+import { wrongUnitText } from '../transports/ascent.js';
+
+// Stock's USB network, by its USB id: every P1's, and the one the SteadyDigital
+// and the Draco share.
 export const P1_STOCK_NET_USB = Object.freeze({ vendorId: 0x1d6b, productId: 0x0101 });
 export const STEADYDIGITAL_STOCK_NET_USB = Object.freeze({ vendorId: 0x1d6b, productId: 0x0210 });
+export const DRACO_STOCK_NET_USB = STEADYDIGITAL_STOCK_NET_USB;
 
 // Each board's installer: its pinned manifest, the stock product it is for,
-// and where stock is on USB (P1_STOCK_NET_USB unless it says).
+// and where stock is on USB (P1_STOCK_NET_USB unless it says). Units on one USB
+// id say whose stock is whose (`stockIs`, on its version): the other one, chosen
+// by mistake, is named and nothing is sent to it. product null: stock may not
+// name one (HGLRC's V1.0.0B02 does not), its version alone is gone by.
 export const P1_SSH_BOARDS = Object.freeze({
   'p1-gnd': Object.freeze({ name: 'P1 ground', base: new URL('../assets/p1-gnd-updater/bootstrap-v1/', import.meta.url),
     manifestSha256: 'a8a29bb7ae6924acb284429ee70f28044152c73a08456d6be18cc1c985ba53bf', boardId: 1345406788, product: 'P1_GND_COMMON',
@@ -51,9 +58,14 @@ export const P1_SSH_BOARDS = Object.freeze({
     remotes: Object.freeze([[192, 168, 3, 99], [192, 168, 3, 100]]) }),
   'skyzone-steadydigital': Object.freeze({ name: 'SteadyDigital', base: new URL('../assets/steadydigital-updater/bootstrap-v1/', import.meta.url),
     manifestSha256: 'a329efc67a3fbdac5599d7e7a861503ec0843ba7c0ef8a64d308247e5ef292b4', boardId: 21316, product: 'A1_GND',
-    usb: STEADYDIGITAL_STOCK_NET_USB,
+    usb: STEADYDIGITAL_STOCK_NET_USB, stockIs: /^SD10P_/,
     // stock's run.sh sets .99 (its gadget script .100 before that)
     remotes: Object.freeze([[192, 168, 3, 99]]) }),
+  draco: Object.freeze({ name: 'Draco', base: new URL('../assets/fpvos-draco-updater/bootstrap-v1/', import.meta.url),
+    manifestSha256: '92475878fa9ba7be54a5eff46b7aea258c2a75c4346a406f1fa22b3ec6ec83a3', boardId: 1146241871, product: null,
+    usb: DRACO_STOCK_NET_USB, stockIs: /^HGL/,
+    // run.sh's in HGLRC's V1.0.0B02 and V2.0.0B03; .100 is their hotplug script's
+    remotes: Object.freeze([[192, 168, 3, 99], [192, 168, 3, 100]]) }),
 });
 
 // The stock version the bootloader steps go by, once the check above has read
@@ -66,10 +78,11 @@ export function loaderStockVersion(prep, read) {
   return known && prep?.stockVersions?.includes(known) ? known : prep?.stockVersion;
 }
 export const P1_SSH_SECRET = 'betafpv-p1-stock-root';   // the app's built-in stock root password (the P1 AIO's)
-// The SteadyDigital's: the same root password as the P1's (the same entry in
-// its stock firmware), under a name of its own, since the app sends each
-// secret to one kind of unit only (desktop/src/policy.rs).
+// The SteadyDigital's and the Draco's: the same root password as the P1's (the
+// same entry in their stock firmware), under names of their own, since the app
+// sends each secret to one USB id and that unit's addresses only (desktop/src/policy.rs).
 export const STEADYDIGITAL_SSH_SECRET = 'skyzone-steadydigital-stock-root';
+export const DRACO_SSH_SECRET = 'hglrc-draco-stock-root';
 const linkTo = (usb) => (remote, connectTimeoutMs = 10000) => ({ ...usb, local: [...remote.slice(0, 3), 50], prefix: 24, remote: [...remote], port: 22, connectTimeoutMs });
 const dotted = (remote) => remote.join('.');
 const TRIES = 3;
@@ -119,6 +132,16 @@ export async function loadP1Bootstrap(board, { fetcher = globalThis.fetch, signa
 export const loadP1GndBootstrap = (options) => loadP1Bootstrap('p1-gnd', options);
 export const loadP1AirBootstrap = (options) => loadP1Bootstrap('p1-air', options);
 export const loadSteadyDigitalBootstrap = (options) => loadP1Bootstrap('skyzone-steadydigital', options);
+export const loadDracoBootstrap = (options) => loadP1Bootstrap('draco', options);
+
+// The unit whose stock this version is, when it is not `board`'s but another
+// one's on the same USB id: { is, chosen, onStock } (transports/ascent.js wrongUnitText).
+export function wrongStockOf(board, version) {
+  const own = P1_SSH_BOARDS[board];
+  if (!own?.stockIs || !version || own.stockIs.test(version)) return null;
+  const other = Object.values(P1_SSH_BOARDS).find((b) => b.stockIs?.test(version) && b.usb === own.usb);
+  return other ? { is: other.name, chosen: own.name, onStock: true } : null;
+}
 
 // A ustar archive of [name, mode, bytes], owner root, as stock's busybox tar reads it.
 export function ustar(files) {
@@ -166,8 +189,8 @@ fail() { echo "FAILED: $*"; undo; exit 4; }
 V=$(cat /usr/usrdata/sdk_version.json 2>/dev/null) || refuse "no stock version file (/usr/usrdata/sdk_version.json)"
 field() { f=$(echo "$V" | tr -d '\\n' | sed -n 's/.*"'"$1"'"[^"]*"\\([^" ]*\\)".*/\\1/p'); echo "\${f:--}"; }
 echo "STOCK $(field product_version) $(field software_version) $(field hardware_version)"
-case "$V" in *'"${product}"'*) ;; *) refuse "not this unit's stock firmware (${product})" ;; esac
-hook=
+${product ? `case "$V" in *'"${product}"'*) ;; *) refuse "not this unit's stock firmware (${product})" ;; esac
+` : ''}hook=
 case "$V" in
 ${hookCases}
 esac
@@ -233,7 +256,7 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
   const tar = ustar([[assets.staged, 0o700, assets.binary.bytes], ['fpvos-bootstrap.sh', 0o700, assets.launcher.bytes]]);
   const aborted = () => { if (signal?.aborted) throw Object.assign(new Error('Cancelled.'), { name: 'AbortError' }); };
   const loginRefused = (m) => /auth|password|permission denied/i.test(m);
-  let stock = '';
+  let stock = '', stockVersion = '';
   // the logins to try, in order; the one stock takes is used after
   const logins = [auth].flat().filter(Boolean).flatMap((a) => (typeof a.password === 'string'
     ? a.password.split(',').map((p) => p.trim()).filter(Boolean).map((password) => ({ password })) : [a]));
@@ -244,6 +267,7 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
     if (stock) return;
     const [product = '-', version = '-', hardware = '-'] = line.slice(6).trim().split(/\s+/);
     const known = (x) => (x === '-' ? '' : x);
+    stockVersion = known(version);
     stock = [known(product), known(version)].filter(Boolean).join(' ') || '(version unknown)';
     onStock({ product: known(product), version: known(version), hardware: known(hardware), address: dotted(address) });
   };
@@ -289,6 +313,10 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
   const stockLine = said.find((l) => /^STOCK /.test(l));
   if (stockLine) stockSaid(stockLine, remote);
   const verdict = said.at(-1) ?? '';
+  // another unit's stock: nothing was written, and its own install is the way
+  // (never this one's bootloader steps)
+  const wrong = wrongStockOf(assets.manifest.board, stockVersion);
+  if (wrong) throw Object.assign(new Error(wrongUnitText(wrong)), { wrongUnit: wrong });
   if (/^REFUSED: /.test(verdict)) throw new SshRefused(`stock ${stock || '(version unknown)'}: ${verdict.slice('REFUSED: '.length)}`);
   if (checked.exitStatus !== 0 || verdict !== 'CHECKED') throw new SshRefused(`stock ${stock}: the check did not finish (exit status ${checked.exitStatus})`);
 

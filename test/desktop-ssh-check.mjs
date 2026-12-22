@@ -76,7 +76,7 @@ const FAKE_APP = `(() => {
         if (/reboot/.test(e.command)) { window.__ports = []; setTimeout(() => { window.__ports = [${JSON.stringify(FPVOS)}]; }, 300); return { exitStatus: 0, text: '' }; }
         // the check (no input), then the staging (the installer as input);
         // a P1 Air answers at its first address (2.x: .99), as a ground unit at .100
-        const last = fake.answer ?? 'STAGED', stock = 'STOCK ' + (/A1_GND/.test(e.command) ? 'A1_GND SD10P_V2.0.0B03 V1.0' : /P1_SKY/.test(e.command) ? 'P1_SKY 2.1.2.rel V1.0' : 'P1_GND_COMMON 2.1.4.rel -') + '\\n';
+        const last = fake.answer ?? 'STAGED', stock = 'STOCK ' + (fake.stock ? fake.stock : /HGLRC_VRXPro/.test(e.command) ? 'A1_GND HGLRC_VRXPro_V2.0.0B07 V1.0' : /A1_GND/.test(e.command) ? 'A1_GND SD10P_V2.0.0B03 V1.0' : /P1_SKY/.test(e.command) ? 'P1_SKY 2.1.2.rel V1.0' : 'P1_GND_COMMON 2.1.4.rel -') + '\\n';
         if (/^REFUSED/.test(last)) return { exitStatus: 3, text: stock + last + '\\n' };
         if (!args.input) return { exitStatus: 0, text: stock + 'CHECKED\\n' };
         return { exitStatus: last === 'STAGED' ? 0 : 3, text: stock + 'CHECKED\\n' + last + '\\n' };
@@ -258,7 +258,29 @@ try {
   check((await step(0))?.label === 'Restart into the bootloader', `an older app, SteadyDigital first step: ${JSON.stringify(await step(0))}`);
   check(await js(`document.querySelector('#flow-password-row').hidden`), 'an older app: a password asked for that it cannot use');
 
-  // 8. what comes up after the restart says its flash is another unit's (the
+  // 8. a stock Draco on that same USB id: its own installer, address and secret
+  const sharedPort = ['skyzone-steadydigital-stock-root', 'hglrc-draco-stock-root'];
+  await card({ steady: true, secrets: sharedPort }, 'HGLRC Draco');
+  check((await step(0))?.label === 'Send the fpvOS installer over USB', `Draco first step: ${JSON.stringify(await step(0))}`);
+  await until(`!document.querySelector('#flash').disabled`, 3000, 'Draco Install ready'); await click('#flash');
+  await until(`window.__calls.includes('serial_open') || document.querySelector('#flow-list li[data-state="failed"]')`, 20000, 'Draco on to the installer');
+  const draco = await js('window.__execs');
+  check(draco.length === 3 && /'"HGLRC_VRXPro_V2\.0\.0B07"'/.test(draco[1]?.command) && draco[1]?.input > 450_000, `Draco staging command: ${draco.length} ${draco[1]?.command?.slice(0, 80)}`);
+  check(draco.every((x) => x.usb === 0x0210 && JSON.stringify(x.remote) === '[192,168,3,99]' && x.secret === 'hglrc-draco-stock-root'), `Draco's link and secret: ${JSON.stringify(draco.map((x) => [x.usb, x.remote, x.secret]))}`);
+
+  // 9. the Draco chosen for a stock SteadyDigital: stock says what it is, and
+  // the install stops there, before the bootloader steps and with nothing sent
+  await card({ steady: true, secrets: sharedPort, stock: 'A1_GND SD10P_V2.0.0B03 V1.0', answer: 'REFUSED: stock version not tested for this install: SD10P_V2.0.0B03' }, 'HGLRC Draco');
+  await until(`!document.querySelector('#flash').disabled`, 3000, 'wrong unit Install ready'); await click('#flash');
+  await until(`document.querySelector('#flow-list li[data-state="failed"]')`, 20000, 'the wrong stock unit fails the first step');
+  await harness.screenshot('ssh-wrong-stock');
+  const notDraco = await js(`({ detail: document.querySelector('#flow-list li[data-state="failed"] .detail').textContent, result: document.querySelector('#flow-result').textContent, execs: window.__execs.map((e) => !!e.input), calls: window.__calls })`);
+  check(notDraco.detail === 'This unit is a SteadyDigital, not a Draco. Nothing was written to it.', `wrong stock unit, step: ${notDraco.detail}`);
+  check(notDraco.result === "Nothing was written to the unit's flash. It is still on stock. Press Connect and choose Skyzone SteadyDigital.", `wrong stock unit, advice: ${notDraco.result}`);
+  check(notDraco.execs.length === 1 && !notDraco.execs[0], `wrong stock unit: ${notDraco.execs.length} commands sent`);
+  check(!notDraco.calls.includes('usb_open') && !notDraco.calls.includes('serial_open'), `wrong stock unit: ${notDraco.calls.join(' ')}`);
+
+  // 10. what comes up after the restart says its flash is another unit's (the
   // SteadyDigital's and the Draco's recoveries say so, loaded on the other):
   // the install stops where it connects, names the unit and the one to choose,
   // and asks the unit for nothing but what it is

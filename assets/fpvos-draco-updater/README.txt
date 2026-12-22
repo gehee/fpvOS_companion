@@ -37,3 +37,6 @@ probe frames, a count=8 magic read, then the count=16 fingerprint reads).
 A count=16 magic read hashes differently, so the manifest carries the
 browser-order values - the same ones the SteadyDigital's v2 manifest
 carries: this U-Boot answers the standard v2 layout.
+
+bootstrap-v1/ is the installer for the desktop app's install over stock's USB
+network; see its README.txt.

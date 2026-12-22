@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { PROFILES, CONNECT_FILTERS } from '../devices/index.js';
 import { P1_STOCK_USB, STEADYDIGITAL_STOCK_USB } from '../transports/p1-hid.js';
 import { BOOTSTRAP_USB } from '../stages/ar9311-bootstrap.js';
-import { P1_SSH_BOARDS, P1_STOCK_NET_USB, STEADYDIGITAL_STOCK_NET_USB, STEADYDIGITAL_SSH_SECRET } from '../stages/p1-ssh-bootstrap.js';
+import { P1_SSH_BOARDS, P1_STOCK_NET_USB, STEADYDIGITAL_STOCK_NET_USB, STEADYDIGITAL_SSH_SECRET, DRACO_SSH_SECRET } from '../stages/p1-ssh-bootstrap.js';
 import { STOCK_USB, SECRET } from '../recipes/p1-aio-recipe.js';
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
@@ -42,16 +42,17 @@ function secretUse(name) {
 }
 
 test('the stock passwords: named by the page only where the app sends them', () => {
-  const p1 = secretUse(SECRET), sd = secretUse(STEADYDIGITAL_SSH_SECRET);
+  const p1 = secretUse(SECRET), sd = secretUse(STEADYDIGITAL_SSH_SECRET), draco = secretUse(DRACO_SSH_SECRET);
+  const useOf = { 'skyzone-steadydigital': sd, draco };
   const idOf = (u) => `${hex4(u.vendorId)}:${hex4(u.productId)}`;
   for (const u of [P1_STOCK_NET_USB, STOCK_USB]) assert.equal(idOf(u), p1.usb);
-  assert.equal(idOf(STEADYDIGITAL_STOCK_NET_USB), sd.usb);
-  for (const { usb } of [p1, sd]) assert.ok(ids('NET').includes(usb));
-  // the app has bounds for the page's two secrets, and no other
-  assert.equal([...policy.matchAll(/^\s+SecretUse \{ name: "/gm)].length, 2);
+  for (const { usb } of [sd, draco]) assert.equal(idOf(STEADYDIGITAL_STOCK_NET_USB), usb);
+  for (const { usb } of [p1, sd, draco]) assert.ok(ids('NET').includes(usb));
+  // the app has bounds for the page's three secrets, and no other
+  assert.equal([...policy.matchAll(/^\s+SecretUse \{ name: "/gm)].length, 3);
   // every address the page tries a stock unit at (the P1 AIO's are the P1's two, recipes/p1-aio-recipe.js)
   for (const [board, b] of Object.entries(P1_SSH_BOARDS)) {
-    const use = b.usb ? sd : p1;
+    const use = useOf[board] ?? p1;
     assert.equal(idOf(b.usb ?? P1_STOCK_NET_USB), use.usb, board);
     assert.ok(b.remotes.length >= 1);
     for (const r of b.remotes) assert.ok(use.remotes.includes(r.join('.')), `the page tries stock at ${r.join('.')} (${board}); policy.rs does not send the passwords there`);
@@ -59,7 +60,7 @@ test('the stock passwords: named by the page only where the app sends them', () 
   const aio = read('../recipes/p1-aio-recipe.js');
   for (const m of aio.matchAll(/\[192, 168, 3, (\d+)\]/g)) if (m[1] !== '50') assert.ok(p1.remotes.includes(`192.168.3.${m[1]}`), `the AIO recipe tries 192.168.3.${m[1]}`);
   // never fpvOS's own address on the computer's network
-  for (const { remotes } of [p1, sd]) assert.ok(!remotes.includes('192.168.2.1') && !remotes.includes('192.168.3.1'));
+  for (const { remotes } of [p1, sd, draco]) assert.ok(!remotes.includes('192.168.2.1') && !remotes.includes('192.168.3.1'));
   // Linux: a USB network the app opens is one its udev rules let the user open
   const rules = read('../desktop/linux/60-fpvos-companion.rules');
   for (const id of [...ids('USB'), ...ids('NET')]) assert.ok(rules.includes(`ATTRS{idVendor}=="${id.slice(0, 4)}", ATTRS{idProduct}=="${id.slice(5)}"`), `no udev rule for ${id}`);
