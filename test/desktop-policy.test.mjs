@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { PROFILES, CONNECT_FILTERS } from '../devices/index.js';
 import { P1_STOCK_USB, STEADYDIGITAL_STOCK_USB } from '../transports/p1-hid.js';
 import { BOOTSTRAP_USB } from '../stages/ar9311-bootstrap.js';
-import { P1_SSH_BOARDS, P1_STOCK_NET_USB } from '../stages/p1-ssh-bootstrap.js';
+import { P1_SSH_BOARDS, P1_STOCK_NET_USB, STEADYDIGITAL_STOCK_NET_USB, STEADYDIGITAL_SSH_SECRET } from '../stages/p1-ssh-bootstrap.js';
 import { STOCK_USB, SECRET } from '../recipes/p1-aio-recipe.js';
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
@@ -32,22 +32,37 @@ test('every serial port the page opens is one the app opens', () => {
   assert.ok(!app.includes('1d6b:0100'));
 });
 
-test('the stock passwords: named by the page only where the app sends them', () => {
-  const row = new RegExp(`SecretUse \\{ name: "${SECRET}", usb: \\(0x([0-9a-f]{4}), 0x([0-9a-f]{4})\\), remotes: &\\[([^\\]]*(?:\\], \\[[^\\]]*)*)\\]\\], port: (\\d+), user: "(\\w+)" \\}`).exec(policy);
-  assert.ok(row, `policy.rs has no bounds for ${SECRET}`);
-  const usb = `${row[1]}:${row[2]}`, remotes = [...row[3].matchAll(/(\d+), (\d+), (\d+), (\d+)/g)].map((m) => m.slice(1).join('.'));
+// a secret's bounds in the app: { usb: 'vvvv:pppp', remotes: ['a.b.c.d'] }
+function secretUse(name) {
+  const row = new RegExp(`SecretUse \\{ name: "${name}", usb: \\(0x([0-9a-f]{4}), 0x([0-9a-f]{4})\\), remotes: &\\[([^\\]]*(?:\\], \\[[^\\]]*)*)\\]\\], port: (\\d+), user: "(\\w+)" \\}`).exec(policy);
+  assert.ok(row, `policy.rs has no bounds for ${name}`);
   assert.equal(Number(row[4]), 22);
   assert.equal(row[5], 'root');
-  for (const u of [P1_STOCK_NET_USB, STOCK_USB]) assert.equal(`${hex4(u.vendorId)}:${hex4(u.productId)}`, usb);
-  assert.ok(ids('NET').includes(usb));
-  // every address the page tries a stock unit at (the P1 AIO's are the same two, recipes/p1-aio-recipe.js)
-  const tried = Object.values(P1_SSH_BOARDS).flatMap((b) => b.remotes.map((r) => r.join('.')));
-  assert.ok(tried.length >= 2);
-  for (const r of tried) assert.ok(remotes.includes(r), `the page tries stock at ${r}; policy.rs does not send the passwords there`);
+  return { usb: `${row[1]}:${row[2]}`, remotes: [...row[3].matchAll(/(\d+), (\d+), (\d+), (\d+)/g)].map((m) => m.slice(1).join('.')) };
+}
+
+test('the stock passwords: named by the page only where the app sends them', () => {
+  const p1 = secretUse(SECRET), sd = secretUse(STEADYDIGITAL_SSH_SECRET);
+  const idOf = (u) => `${hex4(u.vendorId)}:${hex4(u.productId)}`;
+  for (const u of [P1_STOCK_NET_USB, STOCK_USB]) assert.equal(idOf(u), p1.usb);
+  assert.equal(idOf(STEADYDIGITAL_STOCK_NET_USB), sd.usb);
+  for (const { usb } of [p1, sd]) assert.ok(ids('NET').includes(usb));
+  // the app has bounds for the page's two secrets, and no other
+  assert.equal([...policy.matchAll(/^\s+SecretUse \{ name: "/gm)].length, 2);
+  // every address the page tries a stock unit at (the P1 AIO's are the P1's two, recipes/p1-aio-recipe.js)
+  for (const [board, b] of Object.entries(P1_SSH_BOARDS)) {
+    const use = b.usb ? sd : p1;
+    assert.equal(idOf(b.usb ?? P1_STOCK_NET_USB), use.usb, board);
+    assert.ok(b.remotes.length >= 1);
+    for (const r of b.remotes) assert.ok(use.remotes.includes(r.join('.')), `the page tries stock at ${r.join('.')} (${board}); policy.rs does not send the passwords there`);
+  }
   const aio = read('../recipes/p1-aio-recipe.js');
-  for (const m of aio.matchAll(/\[192, 168, 3, (\d+)\]/g)) if (m[1] !== '50') assert.ok(remotes.includes(`192.168.3.${m[1]}`), `the AIO recipe tries 192.168.3.${m[1]}`);
+  for (const m of aio.matchAll(/\[192, 168, 3, (\d+)\]/g)) if (m[1] !== '50') assert.ok(p1.remotes.includes(`192.168.3.${m[1]}`), `the AIO recipe tries 192.168.3.${m[1]}`);
   // never fpvOS's own address on the computer's network
-  assert.ok(!remotes.includes('192.168.2.1'));
+  for (const { remotes } of [p1, sd]) assert.ok(!remotes.includes('192.168.2.1') && !remotes.includes('192.168.3.1'));
+  // Linux: a USB network the app opens is one its udev rules let the user open
+  const rules = read('../desktop/linux/60-fpvos-companion.rules');
+  for (const id of [...ids('USB'), ...ids('NET')]) assert.ok(rules.includes(`ATTRS{idVendor}=="${id.slice(0, 4)}", ATTRS{idProduct}=="${id.slice(5)}"`), `no udev rule for ${id}`);
 });
 
 test('fpvOS\'s SSH on the computer\'s network: every address the page asks, and no other', () => {

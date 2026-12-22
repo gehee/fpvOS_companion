@@ -9,3 +9,5 @@
 SUBSYSTEM=="usb", ATTRS{idVendor}=="1d6b", ATTRS{idProduct}=="0100", TAG+="uaccess"
 # stock BETAFPV P1 firmware's USB network (the P1 AIO), taken from rndis_host
 SUBSYSTEM=="usb", ATTRS{idVendor}=="1d6b", ATTRS{idProduct}=="0101", TAG+="uaccess"
+# stock Skyzone SteadyDigital firmware's USB network, taken from rndis_host
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1d6b", ATTRS{idProduct}=="0210", TAG+="uaccess"
