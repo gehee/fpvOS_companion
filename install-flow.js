@@ -35,8 +35,10 @@ export function notTheRecovery({ want, got, info, name }) {
 // wrongUnitOf): a power cycle takes it back to stock, the recovery being in
 // RAM only; then the unit it is, under the name Connect offers it by (`named`:
 // devices/index.js preparationNamed; null where this page installs no such unit).
-export const wrongUnitNext = ({ is }, named) => 'Unplug it and its power for five seconds and plug it back in: it starts on stock again. '
-  + (named ? `Then press Connect and choose ${named}.` : `This page has no fpvOS install for a ${is} yet.`);
+// onStock: stock itself said so over SSH (stages/p1-ssh-bootstrap.js), so it never left it.
+export const wrongUnitNext = ({ is, onStock }, named) => (onStock ? 'It is still on stock. '
+  : 'Unplug it and its power for five seconds and plug it back in: it starts on stock again. ')
+  + (named ? `${onStock ? 'Press' : 'Then press'} Connect and choose ${named}.` : `This page has no fpvOS install for a ${is} yet.`);
 
 // A bundle that says which unit it is for (its device tree), against the unit
 // it is about to go on and the catalog's own label: errors for evaluateSelection.

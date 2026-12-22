@@ -30,7 +30,7 @@ pub fn serial_allowed(vid: u16, pid: u16) -> bool {
 /// `net` (an RNDIS link with the app's own TCP stack), and `driver` on it.
 pub const NET: &[(u16, u16, &str)] = &[
     (0x1d6b, 0x0101, "stock BETAFPV P1 firmware's USB network (the P1 AIO)"),
-    (0x1d6b, 0x0210, "stock Skyzone SteadyDigital firmware's USB network"),
+    (0x1d6b, 0x0210, "stock Skyzone SteadyDigital and HGLRC Draco firmware's USB network"),
 ];
 
 /// `ssh` over the computer's own network (not a USB link of the app's):
@@ -77,8 +77,9 @@ pub const SECRETS: &[SecretUse] = &[
     // 1.0.44's is not 2.x's; .100 and .99 are theirs), built in from the
     // release environment (FPVOS_BETAFPV_STOCK_PASSWORDS), never in a repo.
     SecretUse { name: "betafpv-p1-stock-root", usb: (0x1d6b, 0x0101), remotes: &[[192, 168, 3, 99], [192, 168, 3, 100]], port: 22, user: "root" },
-    // the SteadyDigital's stock (the same Artosyn system) has the same root password
+    // the SteadyDigital's and the Draco's stock (the same Artosyn system) have the same root password
     SecretUse { name: "skyzone-steadydigital-stock-root", usb: (0x1d6b, 0x0210), remotes: &[[192, 168, 3, 99]], port: 22, user: "root" },
+    SecretUse { name: "hglrc-draco-stock-root", usb: (0x1d6b, 0x0210), remotes: &[[192, 168, 3, 99], [192, 168, 3, 100]], port: 22, user: "root" },
 ];
 
 /// Whether the secret `name` may be the password of `user` at `remote`:`port`
@@ -98,7 +99,7 @@ const STOCK_PASSWORDS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/stock-p
 /// where secret_use allows.
 pub fn secret(name: &str) -> Option<String> {
     let hidden = match name {
-        "betafpv-p1-stock-root" | "skyzone-steadydigital-stock-root" => STOCK_PASSWORDS,
+        "betafpv-p1-stock-root" | "skyzone-steadydigital-stock-root" | "hglrc-draco-stock-root" => STOCK_PASSWORDS,
         _ => return None,
     };
     // black_box: read back when asked for, not worked out by the compiler
@@ -178,6 +179,9 @@ mod tests {
         assert!(secret_use(sd, (0x1d6b, 0x0210), [192, 168, 3, 100], 22, "root").is_err());
         assert!(secret_use(sd, (0x1d6b, 0x0101), [192, 168, 3, 99], 22, "root").is_err());
         assert!(secret_use(name, (0x1d6b, 0x0210), [192, 168, 3, 99], 22, "root").is_err());
+        assert!(secret_use("hglrc-draco-stock-root", (0x1d6b, 0x0210), [192, 168, 3, 99], 22, "root").is_ok());
+        assert!(secret_use("hglrc-draco-stock-root", (0x1d6b, 0x0101), [192, 168, 3, 99], 22, "root").is_err());
+        assert!(secret_use("hglrc-draco-stock-root", (0x1d6b, 0x0210), [192, 168, 3, 1], 22, "root").is_err());
         // every secret's device is one `net` opens, and every secret has its bounds
         assert!(SECRETS.iter().all(|s| net_allowed(s.usb.0, s.usb.1) && !s.remotes.is_empty()));
     }
@@ -188,6 +192,7 @@ mod tests {
         let set = option_env!("FPVOS_BETAFPV_STOCK_PASSWORDS").map(str::trim).filter(|p| !p.trim_matches([',', ' ']).is_empty());
         assert_eq!(secret("betafpv-p1-stock-root").as_deref(), set);
         assert_eq!(secret("skyzone-steadydigital-stock-root").as_deref(), set);
+        assert_eq!(secret("hglrc-draco-stock-root").as_deref(), set);
         assert_eq!(secret("another"), None);
     }
 }

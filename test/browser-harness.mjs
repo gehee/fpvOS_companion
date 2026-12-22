@@ -17,6 +17,7 @@ export const PUBLIC_ASSETS = new Set(['index.html', 'app.js', 'gist-catalog.js',
   'assets/p1-updater/bootstrap-v1/manifest.json', 'assets/p1-updater/bootstrap-v1/fpvos-update-p1-air', 'assets/p1-updater/bootstrap-v1/bootstrap.sh', 'assets/p1-updater/bootstrap-v1/README.txt',
   'assets/steadydigital-updater/bootstrap-v1/manifest.json', 'assets/steadydigital-updater/bootstrap-v1/fpvos-update-skyzone-steadydigital.xz', 'assets/steadydigital-updater/bootstrap-v1/bootstrap.sh', 'assets/steadydigital-updater/bootstrap-v1/README.txt',
   'assets/steadydigital-updater/browser-v1/manifest.json', 'assets/steadydigital-updater/browser-v1/kernel.img', 'assets/steadydigital-updater/browser-v1/skyzone-steadydigital.dtb', 'assets/steadydigital-updater/browser-v1/recovery-initrd.img',
+  'assets/fpvos-draco-updater/bootstrap-v1/manifest.json', 'assets/fpvos-draco-updater/bootstrap-v1/fpvos-update-draco.xz', 'assets/fpvos-draco-updater/bootstrap-v1/bootstrap.sh', 'assets/fpvos-draco-updater/bootstrap-v1/README.txt',
   'assets/fpvos-draco-updater/browser-v1/manifest.json', 'assets/fpvos-draco-updater/browser-v1/kernel.img', 'assets/fpvos-draco-updater/browser-v1/hglrc-draco.dtb', 'assets/fpvos-draco-updater/browser-v1/recovery-initrd.img',
   'archive.js', 'xz.js', 'checksum.js', 'report/zip.js', 'report/bundle.js', 'report/sources.js', 'report/report-view.js', 'report/report.css', 'fonts/ChakraPetch-Medium.ttf', 'fonts/ChakraPetch-SemiBold.ttf',
   // DVR (export/): its modules, and the receiver's HUD as its MANIFEST lists it
