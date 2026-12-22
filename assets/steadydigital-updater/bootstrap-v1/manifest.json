@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "version": "bootstrap-v1",
+  "board": "skyzone-steadydigital",
+  "board_id": 21316,
+  "source": "https://github.com/gehee/fpvOS",
+  "source_commit": "5ad5473b4cf4423efc4bc352b79adcffb298ea39",
+  "stock": {
+    "product": "A1_GND",
+    "versions": [
+      "SD10P_V2.0.0B03"
+    ],
+    "start_clean_system_sha256": {
+      "SD10P_V2.0.0B03": "dc802e48d52086fdfb8c7681d1133d4ad790fc2d107b8259f478bb035dd3b132"
+    }
+  },
+  "files": {
+    "fpvos-update-skyzone-steadydigital.xz": {
+      "size": 483808,
+      "sha256": "89c822cd1c5dc64630fc79c6f58c2b5d76f022ce53cb17d18260fa0799f0f638"
+    },
+    "bootstrap.sh": {
+      "size": 897,
+      "sha256": "75cb08d8b9b118d22194a70ca6fbb6078149eca8f4b22ccdf827eba2c2ff95a5"
+    }
+  }
+}

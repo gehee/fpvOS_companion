@@ -1,12 +1,14 @@
 // A stock BETAFPV P1 in the desktop app (the P1 Air, and the ground units: P1
-// HD VRX, VR04 goggles): the fpvOS installer staged over stock's USB network
+// HD VRX, VR04 goggles), or a stock Skyzone SteadyDigital, the same Artosyn
+// system: the fpvOS installer staged over stock's USB network
 // and SSH, then started by stock's own one-shot clean mode, in place of the
 // bootloader's 5-minute recovery upload (about a minute in all). The installer
 // comes up as the recovery does (1d6b:0104, fpvOS updater, "clean RAM mode"),
 // and the install goes on from there unchanged.
 //
-//   1. connect     RNDIS to stock (1d6b:0101), SSH as root to stock's address
-//                  (192.168.3.100; a P1 Air from 2.0.5 on, 192.168.3.99)
+//   1. connect     RNDIS to stock (1d6b:0101; a SteadyDigital 1d6b:0210), SSH
+//                  as root to stock's address (192.168.3.100; a P1 Air from
+//                  2.0.5 on and a SteadyDigital, 192.168.3.99)
 //   2. check       read only: the board's stock product on a version of the
 //                  manifest's, its start_clean_system.sh as read on it (the
 //                  hook that runs the launcher), the flag file on the command
@@ -26,12 +28,18 @@
 // bank rules (stock kept on the other bank).
 //
 // Every stock release surveyed has the same start_clean_system.sh (sha256
-// dc802e48...): P1 Air 1.0.44, 2.0.5, 2.0.6, 2.1.2 and P1 ground 2.1.4.
+// dc802e48...): P1 Air 1.0.44, 2.0.5, 2.0.6, 2.1.2, P1 ground 2.1.4 and
+// SteadyDigital SD10P_V2.0.0B03.
 // Tested on a P1 HD VRX on stock 2.1.4 (fpvOS 7266654, 2026-12-17; the
 // installer from 4611b3b on reports its version, so the page takes it
 // without ?dev).
 
-// Each board's installer: its pinned manifest, the stock product it is for.
+// Stock's USB network, by its USB id: every P1's, and the SteadyDigital's.
+export const P1_STOCK_NET_USB = Object.freeze({ vendorId: 0x1d6b, productId: 0x0101 });
+export const STEADYDIGITAL_STOCK_NET_USB = Object.freeze({ vendorId: 0x1d6b, productId: 0x0210 });
+
+// Each board's installer: its pinned manifest, the stock product it is for,
+// and where stock is on USB (P1_STOCK_NET_USB unless it says).
 export const P1_SSH_BOARDS = Object.freeze({
   'p1-gnd': Object.freeze({ name: 'P1 ground', base: new URL('../assets/p1-gnd-updater/bootstrap-v1/', import.meta.url),
     manifestSha256: 'a8a29bb7ae6924acb284429ee70f28044152c73a08456d6be18cc1c985ba53bf', boardId: 1345406788, product: 'P1_GND_COMMON',
@@ -41,8 +49,12 @@ export const P1_SSH_BOARDS = Object.freeze({
     // stock's address on its USB network (/etc/usb_gadget_configfs.sh):
     // 192.168.3.99 from 2.0.5 on, 192.168.3.100 on 1.0.44 (as every ground unit)
     remotes: Object.freeze([[192, 168, 3, 99], [192, 168, 3, 100]]) }),
+  'skyzone-steadydigital': Object.freeze({ name: 'SteadyDigital', base: new URL('../assets/steadydigital-updater/bootstrap-v1/', import.meta.url),
+    manifestSha256: 'a329efc67a3fbdac5599d7e7a861503ec0843ba7c0ef8a64d308247e5ef292b4', boardId: 21316, product: 'A1_GND',
+    usb: STEADYDIGITAL_STOCK_NET_USB,
+    // stock's run.sh sets .99 (its gadget script .100 before that)
+    remotes: Object.freeze([[192, 168, 3, 99]]) }),
 });
-export const P1_STOCK_NET_USB = Object.freeze({ vendorId: 0x1d6b, productId: 0x0101 });
 
 // The stock version the bootloader steps go by, once the check above has read
 // it from the unit ("2.1.2.rel" from sdk_version.json): that release's
@@ -54,7 +66,11 @@ export function loaderStockVersion(prep, read) {
   return known && prep?.stockVersions?.includes(known) ? known : prep?.stockVersion;
 }
 export const P1_SSH_SECRET = 'betafpv-p1-stock-root';   // the app's built-in stock root password (the P1 AIO's)
-const link = (remote, connectTimeoutMs = 10000) => ({ ...P1_STOCK_NET_USB, local: [192, 168, 3, 50], prefix: 24, remote: [...remote], port: 22, connectTimeoutMs });
+// The SteadyDigital's: the same root password as the P1's (the same entry in
+// its stock firmware), under a name of its own, since the app sends each
+// secret to one kind of unit only (desktop/src/policy.rs).
+export const STEADYDIGITAL_SSH_SECRET = 'skyzone-steadydigital-stock-root';
+const linkTo = (usb) => (remote, connectTimeoutMs = 10000) => ({ ...usb, local: [...remote.slice(0, 3), 50], prefix: 24, remote: [...remote], port: 22, connectTimeoutMs });
 const dotted = (remote) => remote.join('.');
 const TRIES = 3;
 const te = new TextEncoder();
@@ -95,10 +111,14 @@ export async function loadP1Bootstrap(board, { fetcher = globalThis.fetch, signa
     if (bytes.length !== entry.size || await sha256(bytes) !== entry.sha256) throw new Error(`The ${b.name} installer's ${name}: size/SHA-256 mismatch.`);
     return { bytes, sha256: entry.sha256 };
   };
-  return { manifest, binary: await file(`fpvos-update-${board}`, 2 << 20), launcher: await file('bootstrap.sh', 4096) };
+  // packed (.xz) for a board whose launcher unpacks it in RAM: the SteadyDigital's,
+  // since a unit on stock had 1028 KB free on /usrdata (2026-12-21)
+  const packed = manifest.files?.[`fpvos-update-${board}.xz`] ? '.xz' : '';
+  return { manifest, staged: `fpvos-update${packed}`, binary: await file(`fpvos-update-${board}${packed}`, 2 << 20), launcher: await file('bootstrap.sh', 4096) };
 }
 export const loadP1GndBootstrap = (options) => loadP1Bootstrap('p1-gnd', options);
 export const loadP1AirBootstrap = (options) => loadP1Bootstrap('p1-air', options);
+export const loadSteadyDigitalBootstrap = (options) => loadP1Bootstrap('skyzone-steadydigital', options);
 
 // A ustar archive of [name, mode, bytes], owner root, as stock's busybox tar reads it.
 export function ustar(files) {
@@ -140,7 +160,7 @@ function checkPart({ manifest, binary, launcher }) {
   const room = Math.ceil(binary.bytes.length / 1024) + launcher.bytes.length / 1024 + 64;
   return `export PATH=/sbin:/usr/sbin:/bin:/usr/bin
 D=/usrdata; F=$D/sirius-clean-system-flag; T=$D/.fpvos-stage; staged=
-undo() { rm -rf "$T"; if [ -n "$staged" ]; then rm -f "$D/fpvos-update" "$D/fpvos-bootstrap.sh" "$F"; fi; sync; }
+undo() { rm -rf "$T"; if [ -n "$staged" ]; then rm -f "$D/fpvos-update" "$D/fpvos-update.xz" "$D/fpvos-bootstrap.sh" "$F"; fi; sync; }
 refuse() { echo "REFUSED: $*"; rm -rf "$T"; exit 3; }
 fail() { echo "FAILED: $*"; undo; exit 4; }
 V=$(cat /usr/usrdata/sdk_version.json 2>/dev/null) || refuse "no stock version file (/usr/usrdata/sdk_version.json)"
@@ -160,7 +180,7 @@ avail=$(df -k "$D" | awk 'NR==2 {print $4}')
 # an earlier try's files still there (a stage cut short, an installer that
 # never ran, or one that ran and stays behind): staging removes them first,
 # so their room counts as free
-old=$(du -sk "$T" "$D/fpvos-update" "$D/fpvos-bootstrap.sh" 2>/dev/null | awk '{s += $1} END {print s + 0}')
+old=$(du -sk "$T" "$D/fpvos-update" "$D/fpvos-update.xz" "$D/fpvos-bootstrap.sh" 2>/dev/null | awk '{s += $1} END {print s + 0}')
 [ -n "$avail" ] && avail=$((avail + old))
 [ -n "$avail" ] && [ "$avail" -ge ${Math.ceil(room)} ] || refuse "not enough room on /usrdata (\${avail:-?} KB free, ${Math.ceil(room)} KB needed)"
 `;
@@ -178,19 +198,19 @@ export function checkCommand(assets) {
 // removed again), FAILED: <why> (staging failed; what it staged is removed),
 // STAGED.
 export function stageCommand(assets) {
-  const { binary, launcher } = assets;
+  const { binary, launcher, staged } = assets;
   return `${checkPart(assets)}echo "CHECKED"
 # leftovers of an earlier try (no flag: never started) go first
-rm -rf "$T" "$D/fpvos-update" "$D/fpvos-bootstrap.sh"
+rm -rf "$T" "$D/fpvos-update" "$D/fpvos-update.xz" "$D/fpvos-bootstrap.sh"
 staged=1
 mkdir "$T" || fail "mkdir"
 tar -x -C "$T" || fail "the files did not arrive whole"
-[ "$(sha256sum "$T/fpvos-update" | cut -d' ' -f1)" = ${binary.sha256} ] || fail "installer SHA-256"
+[ "$(sha256sum "$T/${staged}" | cut -d' ' -f1)" = ${binary.sha256} ] || fail "installer SHA-256"
 [ "$(sha256sum "$T/fpvos-bootstrap.sh" | cut -d' ' -f1)" = ${launcher.sha256} ] || fail "launcher SHA-256"
-mv "$T/fpvos-update" "$D/fpvos-update" && mv "$T/fpvos-bootstrap.sh" "$D/fpvos-bootstrap.sh" || fail "mv"
-chmod 700 "$D/fpvos-update" "$D/fpvos-bootstrap.sh" || fail "chmod"
+mv "$T/${staged}" "$D/${staged}" && mv "$T/fpvos-bootstrap.sh" "$D/fpvos-bootstrap.sh" || fail "mv"
+chmod 700 "$D/${staged}" "$D/fpvos-bootstrap.sh" || fail "chmod"
 sync
-[ "$(sha256sum "$D/fpvos-update" | cut -d' ' -f1)" = ${binary.sha256} ] || fail "installer SHA-256 on /usrdata"
+[ "$(sha256sum "$D/${staged}" | cut -d' ' -f1)" = ${binary.sha256} ] || fail "installer SHA-256 on /usrdata"
 echo 'web:/usrdata/fpvos-bootstrap.sh' > "$F" || fail "the clean flag"
 sync
 rm -rf "$T"
@@ -210,7 +230,7 @@ const notReached = (m) => /^no answer from/.test(m) || /refused the connection$/
 //   onStock({ product, version, hardware, address }): once, as soon as stock
 //   said what it is (before the check's verdict: a refused unit too)
 export async function stageP1Installer({ app, auth, assets, signal, status = () => {}, progress = () => {}, onStock = () => {}, wait = sleep }) {
-  const tar = ustar([['fpvos-update', 0o700, assets.binary.bytes], ['fpvos-bootstrap.sh', 0o700, assets.launcher.bytes]]);
+  const tar = ustar([[assets.staged, 0o700, assets.binary.bytes], ['fpvos-bootstrap.sh', 0o700, assets.launcher.bytes]]);
   const aborted = () => { if (signal?.aborted) throw Object.assign(new Error('Cancelled.'), { name: 'AbortError' }); };
   const loginRefused = (m) => /auth|password|permission denied/i.test(m);
   let stock = '';
@@ -230,7 +250,8 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
 
   // 1. the check: nothing written, so any failure here is a refusal. Each of
   // the board's stock addresses in turn (the one that answers is used after).
-  const remotes = P1_SSH_BOARDS[assets.manifest.board]?.remotes ?? [[192, 168, 3, 100]];
+  const board = P1_SSH_BOARDS[assets.manifest.board];
+  const remotes = board?.remotes ?? [[192, 168, 3, 100]], link = linkTo(board?.usb ?? P1_STOCK_NET_USB);
   const wait1 = remotes.length > 1 ? 5000 : 10000;
   let checked = null, last = '', remote = remotes[0];
   for (let i = 1; i <= TRIES && !checked; i++) {

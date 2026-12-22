@@ -803,10 +803,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // inLoader: the unit is already in its bootloader (picked as such on
 // Connect, in the app): no stock port, and the restart step is skipped.
 // The SSH install, where the app and the unit's stock can do it: the app's
-// net and ssh modules, a stock port (not a unit already in its bootloader).
+// net and ssh modules, a stock port (not a unit already in its bootloader). A
+// unit whose stock is on USB under another id than the P1's (ssh.usb) needs an
+// app that opens that one: an older app goes by the bootloader, asking nothing.
 function sshFor(choice, port, inLoader) {
   const ssh = choice.profile.meta.preparation?.ssh, app = desktopApp();
-  return ssh && app && port && !inLoader && !app.needs(ssh.modules).length ? ssh : null;
+  if (!ssh || !app || !port || inLoader || app.needs(ssh.modules).length) return null;
+  return !ssh.usb || app.netIds.some((d) => d.vendorId === ssh.usb.vendorId && d.productId === ssh.usb.productId) ? ssh : null;
 }
 
 function showFlow(choice, port, { inLoader = false } = {}) {
@@ -998,11 +1001,12 @@ async function sshInstaller(ssh, { ui, password, signal, begin, done, stockRead 
   // the P1 AIO's recipe does: Windows' own RNDIS driver holds it otherwise
   if (app.os === 'windows' && app.driver?.prepare) {
     setStep('ssh', { detail: 'Preparing USB access (Windows may ask for permission once)…' });
+    const { vendorId, productId } = ssh.usb ?? P1_STOCK_NET_USB, id = [vendorId, productId].map((n) => n.toString(16).toUpperCase().padStart(4, '0')).join(':');
     let ready;
-    try { ready = await app.driver.prepare(P1_STOCK_NET_USB.vendorId, P1_STOCK_NET_USB.productId); } catch (e) {
+    try { ready = await app.driver.prepare(vendorId, productId); } catch (e) {
       return instead(`no WinUSB on stock's USB network (${String(e?.message ?? e)})`);
     }
-    if (!ready?.present) return instead('stock\'s USB network (1D6B:0101) is not on USB');
+    if (!ready?.present) return instead(`stock's USB network (${id}) is not on USB`);
     if (ready.installed) log(`${ui.name}: WinUSB is bound to stock's USB network`);
   }
   try {
