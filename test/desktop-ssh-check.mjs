@@ -45,7 +45,7 @@ const FPVOS = { path: '/dev/cu.usbmodem3101', usbVendorId: 0x1d6b, usbProductId:
 const FAKE_APP = `(() => {
   const fake = JSON.parse(sessionStorage.getItem('fake') ?? '{}');
   Object.defineProperty(globalThis, 'FPVOS_DESKTOP', { value: Object.freeze({ version: '1.2.7', os: fake.os ?? 'macos',
-    modules: { serial: 1, usb: 1, driver: 1, net: 1, ssh: 2 }, usb: [{ vendorId: 0x1d6b, productId: 0x0100 }], net: fake.net ?? [{ vendorId: 0x1d6b, productId: 0x0101 }, { vendorId: 0x1d6b, productId: 0x0210 }], secrets: fake.secrets ?? [],
+    modules: { serial: 1, usb: 1, driver: 1, net: 1, ssh: fake.ssh ?? 2 }, usb: [{ vendorId: 0x1d6b, productId: 0x0100 }], net: fake.net ?? [{ vendorId: 0x1d6b, productId: 0x0101 }, { vendorId: 0x1d6b, productId: 0x0210 }], secrets: fake.secrets ?? [],
     ...(fake.systemSsh ? { systemSsh: fake.systemSsh } : {}) }) });
   const calls = window.__calls = [], execs = window.__execs = [], blobs = new Map();
   window.__ports = [fake.steady ? ${JSON.stringify(STEADY)} : ${JSON.stringify(SIRIUS)}];
@@ -70,7 +70,9 @@ const FAKE_APP = `(() => {
           if (/kestrel-gnd\\/current\\.log/.test(e.command)) return { exitStatus: 0, text: 'kestrel: started\\n' };
           return { exitStatus: 3, text: '' };
         }
-        execs.push({ command: e.command, user: e.user, secret: e.secret, password: e.password, remote: e.link?.remote, usb: e.link?.productId, input: args.input ? blobs.get(args.input) : 0 });
+        execs.push({ command: e.command, user: e.user, secret: e.secret, password: e.password, remote: e.link?.remote, others: e.link?.others, usb: e.link?.productId, input: args.input ? blobs.get(args.input) : 0 });
+        // ssh 3: the last of the addresses given is the one that answers
+        if (fake.ssh >= 3) args.onEvent.onmessage?.({ link: 'fake', remote: e.link.others?.at(-1) ?? e.link.remote });
         args.onEvent.onmessage?.({ hostKey: 'fake' });
         if (/reboot/.test(e.command) && fake.reboot) throw fake.reboot;   // the link gone since the staging
         if (/reboot/.test(e.command)) { window.__ports = []; setTimeout(() => { window.__ports = [${JSON.stringify(FPVOS)}]; }, 300); return { exitStatus: 0, text: '' }; }
@@ -249,10 +251,16 @@ try {
   await harness.screenshot('ssh-steadydigital-staged');
   const steady = await js('window.__execs');
   check(steady.length === 3 && /"A1_GND"/.test(steady[1]?.command) && /'"SD10P_V2\.0\.0B03"'/.test(steady[1]?.command), `SteadyDigital staging command: ${steady.length} ${steady[1]?.command?.slice(0, 80)}`);
-  check(steady.every((x) => x.usb === 0x0210 && JSON.stringify(x.remote) === '[192,168,3,99]' && x.secret === 'skyzone-steadydigital-stock-root'), `SteadyDigital's link and secret: ${JSON.stringify(steady.map((x) => [x.usb, x.remote, x.secret]))}`);
+  check(steady.every((x) => x.usb === 0x0210 && JSON.stringify(x.remote) === '[192,168,3,100]' && !x.others && x.secret === 'skyzone-steadydigital-stock-root'), `SteadyDigital's link and secret: ${JSON.stringify(steady.map((x) => [x.usb, x.remote, x.secret]))}`);
   check(steady[1]?.input > 450_000 && /reboot/.test(steady[2]?.command ?? ''), `SteadyDigital staged and restarted: input ${steady[1]?.input}`);
   check((await step(1))?.state === 'done' && /fpvOS installer/.test((await step(1))?.label), `SteadyDigital restart step: ${JSON.stringify(await step(1))}`);
   check(!(await js('window.__calls')).includes('usb_open'), 'SteadyDigital: the bootloader was used after staging');
+  // an app that tries several addresses at once: both in one go, the rest at the one that answered
+  await card({ steady: true, ssh: 3, secrets: ['skyzone-steadydigital-stock-root'] }, 'SteadyDigital');
+  await until(`!document.querySelector('#flash').disabled`, 3000, 'SteadyDigital (ssh 3) Install ready'); await click('#flash');
+  await until(`window.__calls.includes('serial_open') || document.querySelector('#flow-list li[data-state="failed"]')`, 20000, 'SteadyDigital (ssh 3) on to the installer');
+  const atOnce = (await js('window.__execs')).map((x) => [x.remote, ...(x.others ?? [])].map((r) => r[3]).join('+')).join(' ');
+  check(atOnce === '100+99 99 99', `SteadyDigital's addresses, tried at once: ${atOnce}`);
   // an app from before it opens that USB network: the bootloader steps, and no password asked for
   await card({ steady: true, secrets: ['betafpv-p1-stock-root'], net: [{ vendorId: 0x1d6b, productId: 0x0101 }] }, 'SteadyDigital');
   check((await step(0))?.label === 'Restart into the bootloader', `an older app, SteadyDigital first step: ${JSON.stringify(await step(0))}`);

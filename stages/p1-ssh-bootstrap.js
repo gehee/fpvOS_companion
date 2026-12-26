@@ -8,7 +8,8 @@
 //
 //   1. connect     RNDIS to stock (1d6b:0101; a SteadyDigital 1d6b:0210), SSH
 //                  as root to stock's address (192.168.3.100; a P1 Air from
-//                  2.0.5 on and a SteadyDigital, 192.168.3.99)
+//                  2.0.5 on and a Draco, 192.168.3.99; the other one is tried
+//                  too: at the same time by an app with ssh 3, else in turn)
 //   2. check       read only: the board's stock product on a version of the
 //                  manifest's, its start_clean_system.sh as read on it (the
 //                  hook that runs the launcher), the flag file on the command
@@ -59,8 +60,8 @@ export const P1_SSH_BOARDS = Object.freeze({
   'skyzone-steadydigital': Object.freeze({ name: 'SteadyDigital', base: new URL('../assets/steadydigital-updater/bootstrap-v1/', import.meta.url),
     manifestSha256: 'a329efc67a3fbdac5599d7e7a861503ec0843ba7c0ef8a64d308247e5ef292b4', boardId: 21316, product: 'A1_GND',
     usb: STEADYDIGITAL_STOCK_NET_USB, stockIs: /^SD10P_/,
-    // stock's run.sh sets .99 (its gadget script .100 before that)
-    remotes: Object.freeze([[192, 168, 3, 99]]) }),
+    // .100 first (its gadget and hotplug scripts); its run.sh sets .99
+    remotes: Object.freeze([[192, 168, 3, 100], [192, 168, 3, 99]]) }),
   draco: Object.freeze({ name: 'Draco', base: new URL('../assets/fpvos-draco-updater/bootstrap-v1/', import.meta.url),
     manifestSha256: '92475878fa9ba7be54a5eff46b7aea258c2a75c4346a406f1fa22b3ec6ec83a3', boardId: 1146241871, product: null,
     usb: DRACO_STOCK_NET_USB, stockIs: /^HGL/,
@@ -83,7 +84,9 @@ export const P1_SSH_SECRET = 'betafpv-p1-stock-root';   // the app's built-in st
 // sends each secret to one USB id and that unit's addresses only (desktop/src/policy.rs).
 export const STEADYDIGITAL_SSH_SECRET = 'skyzone-steadydigital-stock-root';
 export const DRACO_SSH_SECRET = 'hglrc-draco-stock-root';
-const linkTo = (usb) => (remote, connectTimeoutMs = 10000) => ({ ...usb, local: [...remote.slice(0, 3), 50], prefix: 24, remote: [...remote], port: 22, connectTimeoutMs });
+// others: more addresses for the app to try at the same time (ssh 3)
+const linkTo = (usb) => (remote, connectTimeoutMs = 10000, others = []) => ({ ...usb, local: [...remote.slice(0, 3), 50], prefix: 24, remote: [...remote],
+  ...(others.length ? { others: others.map((r) => [...r]) } : {}), port: 22, connectTimeoutMs });
 const dotted = (remote) => remote.join('.');
 const TRIES = 3;
 const te = new TextEncoder();
@@ -273,13 +276,15 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
   };
 
   // 1. the check: nothing written, so any failure here is a refusal. Each of
-  // the board's stock addresses in turn (the one that answers is used after).
+  // the board's stock addresses, all at once where the app can (ssh 3: it says
+  // which answered), in turn otherwise; the one that answers is used after.
   const board = P1_SSH_BOARDS[assets.manifest.board];
   const remotes = board?.remotes ?? [[192, 168, 3, 100]], link = linkTo(board?.usb ?? P1_STOCK_NET_USB);
-  const wait1 = remotes.length > 1 ? 5000 : 10000;
+  const atOnce = (app.modules?.ssh ?? 0) >= 3, rounds = atOnce ? [remotes] : remotes.map((r) => [r]);
+  const wait1 = rounds.length > 1 ? 5000 : 10000;
   let checked = null, last = '', remote = remotes[0];
   for (let i = 1; i <= TRIES && !checked; i++) {
-    for (const r of remotes) {
+    for (const [r, ...others] of rounds) {
       if (checked) break;
       aborted();
       remote = r;
@@ -288,10 +293,11 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
         refused = false;
         const which = logins.length > 1 ? `, password ${login + 1} of ${logins.length}` : '';
         try {
-          status(`Connecting to stock over USB (${dotted(r)}${i > 1 ? `, try ${i} of ${TRIES}` : ''})…`);
-          checked = await app.ssh.exec({ link: link(r, wait1), user: 'root', ...logins[login], command: checkCommand(assets), onEvent: (e) => {
+          status(`Connecting to stock over USB (${[r, ...others].map(dotted).join(' or ')}${i > 1 ? `, try ${i} of ${TRIES}` : ''})…`);
+          checked = await app.ssh.exec({ link: link(r, wait1, others), user: 'root', ...logins[login], command: checkCommand(assets), onEvent: (e) => {
+            if (Array.isArray(e.remote)) remote = e.remote;
             if ('hostKey' in e) status(`Checking stock…${which ? ` (${which.slice(2)})` : ''}`);
-            else if ('line' in e && /^STOCK /.test(e.line)) { stockSaid(e.line, r); status(`Checking stock ${stock}…`); }
+            else if ('line' in e && /^STOCK /.test(e.line)) { stockSaid(e.line, remote); status(`Checking stock ${stock}…`); }
           } });
         } catch (e) {
           last = String(e?.message ?? e);

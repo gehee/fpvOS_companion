@@ -59,7 +59,7 @@ const LIVE_PAGE: &str = "https://gehee.github.io/fpvOS_companion/";
 /// The module API's versions. A module's version goes up when the page can
 /// do something with it that an older app cannot; the page's recipes say
 /// which they need, and ask for a newer app when this one is older.
-const MODULES: &[(&str, u32)] = &[("serial", 1), ("usb", 1), ("driver", 1), ("net", 1), ("ssh", 2), ("file", 1)];
+const MODULES: &[(&str, u32)] = &[("serial", 1), ("usb", 1), ("driver", 1), ("net", 1), ("ssh", 3), ("file", 1)];
 
 /// A checkout's page the app was started on (--page http://127.0.0.1:PORT/):
 /// its origin, "http://127.0.0.1:8781". The one address on this computer that
