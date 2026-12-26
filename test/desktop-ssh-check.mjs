@@ -317,7 +317,9 @@ try {
   await card({ steady: true, ssh: 3, hold: true, secrets: ['skyzone-steadydigital-stock-root'] }, 'SteadyDigital');
   await until(`!document.querySelector('#flash').disabled`, 3000, 'Install ready (cancel)'); await click('#flash');
   await until(`!!window.__uploaded && /Cancel/.test(document.querySelector('#flow-go').textContent)`, 10000, 'the upload, with Cancel');
-  await click('#flow-go'); await js('window.__uploaded()');
+  await click('#flow-go');
+  check((await step(0))?.detail === 'Cancelling…', `Cancel is said at once: ${JSON.stringify(await step(0))}`);
+  await js('window.__uploaded()');
   await until(`document.querySelector('#flow-list li[data-state="failed"]')`, 10000, 'Cancel ends the step');
   const cancelled = await js(`({ detail: document.querySelector('#flow-list li[data-state="failed"] .detail').textContent, result: document.querySelector('#flow-result').textContent,
     execs: window.__execs.map((x) => /reboot/.test(x.command) ? 'reboot' : /echo UNSTAGED/.test(x.command) ? 'undo' : x.input ? 'staging' : 'check').join(' '), calls: window.__calls })`);

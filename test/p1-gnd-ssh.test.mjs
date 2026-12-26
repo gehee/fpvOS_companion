@@ -200,13 +200,14 @@ test('several passwords, comma-separated: each in turn at the same address; the 
 test('cancelled: nothing restarts, and what was staged is taken off the unit again', async () => {
   const assets = await loadP1GndBootstrap({ fetcher });
   // cancelled while the command of that kind runs; undo: how the clean-up ends
-  const run = async (when, undo = async () => ({ exitStatus: 0, text: 'UNSTAGED\n' })) => {
+  const run = async (when, undo = async () => ({ exitStatus: 0, text: 'UNSTAGED\n' }), silent = false) => {
     const stop = new AbortController(), ran = [];
     const app = { ssh: { exec: async (req) => {
       const kind = req.command === UNSTAGE_COMMAND ? 'undo' : /reboot/.test(req.command) ? 'reboot' : req.input ? 'staging' : 'check';
       ran.push(kind);
       if (kind === when) stop.abort();
       if (kind === 'undo') return undo();
+      if (when === 'check' && silent) throw new Error('no answer from 192.168.3.100:22');
       return { exitStatus: 0, text: `STOCK P1_GND_COMMON 2.1.4.rel -\nCHECKED\n${req.input ? 'STAGED\n' : ''}` };
     } } };
     const error = await stageP1GndInstaller({ app, auth: { password: 'x' }, assets, signal: stop.signal, wait: async () => {} }).then(() => null, (e) => e);
@@ -214,6 +215,9 @@ test('cancelled: nothing restarts, and what was staged is taken off the unit aga
   };
   let r = await run('check');
   assert.deepEqual([r.ran, r.error.name, r.error.staged], ['check', 'AbortError', undefined]);
+  // while no address answers: no further try
+  r = await run('check', undefined, true);
+  assert.deepEqual([r.ran, r.error.name], ['check', 'AbortError']);
   r = await run('staging');
   assert.deepEqual([r.ran, r.error.name, r.error.staged], ['check staging undo', 'AbortError', undefined]);
   // not undone: said, since the installer starts at stock's next start
