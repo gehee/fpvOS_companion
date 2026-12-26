@@ -274,8 +274,8 @@ for the device-module contract.
 ### Deploy
 
 A push to `main` runs the tests. GitHub Pages publishes the commit the `live`
-tag points to at the root, the `preview` tag at `/preview/` and the `alpha` tag
-at `/alpha/` (same origin, so the same browser permissions); every deploy
+tag points to at the root, the `next` branch at `/next/` on every push to it,
+the `preview` tag at `/preview/` and the `alpha` tag at `/alpha/` (same origin, so the same browser permissions); every deploy
 rebuilds them all.
 
 ```bash
@@ -297,6 +297,12 @@ first the files its commit names in `tools/alpha-firmware.json`, if it has one
 must allow the `alpha` tag (Settings > Environments). A tagged commit publishes
 with its own copy of the workflow: one from before `/alpha/` drops that page
 until the workflow is run by hand from `main` (`gh workflow run pages.yml --ref main`).
+
+`/next/` has a catalog of its own, from the `next` branch:
+`tools/next-catalog.json`, `{"catalog": URL}`, for one kept elsewhere (a gist), or
+`tools/next-firmware.json` for images listed ahead of the releases; with neither
+it lists every release. Merging next into main leaves the live page's catalog
+alone. The `github-pages` environment must allow the `next` branch.
 
 The live page lists every fpvOS release, unless its commit has
 `tools/live-catalog.json`. With `{"releases": []}` it publishes none and says

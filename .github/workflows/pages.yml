@@ -4,10 +4,11 @@ name: pages
 # which serves it over https as Web Serial needs, the commit the `live` tag
 # points to at the root, the commit the `preview` tag points to at /preview/,
 # the `preview1` tag's at /preview1/ and the `alpha` tag's at /alpha/ (index.html, application
-# modules, assets and fonts; not the tests). main moves on without changing
-# any page. Every deploy rebuilds them all, so a push of one tag keeps the
-# others; deleting `preview` or `alpha` takes its page down. Each page and its
-# firmware catalog are built from its own tagged commit (tools/build-page.sh),
+# modules, assets and fonts; not the tests), and the `next` branch at /next/, on
+# every push to it. main moves on without changing any page. Every deploy rebuilds them all, so a push of one tag keeps the
+# others; deleting `preview`, `alpha` or the `next` branch takes its page down. Each page and its
+# firmware catalog are built from its own commit (tools/build-page.sh; /next/'s
+# catalog: tools/next-catalog.json or tools/next-firmware.json on next),
 # so a tag push never changes another page; this file only runs them.
 #   git tag -f live <commit> && git push -f origin live
 #   git tag -f preview <commit> && git push -f origin preview
@@ -20,12 +21,12 @@ name: pages
 # and a commit whose copy of this file knows fewer pages publishes only those:
 # after tagging one (a `live` from before /alpha/, say), run it by hand too.
 # One-time setup: Settings > Pages > Build and deployment > Source: GitHub Actions;
-# Settings > Environments > github-pages > Deployment branches and tags: main and
-# the tags `live`, `preview`, `preview1` and `alpha`.
+# Settings > Environments > github-pages > Deployment branches and tags: main,
+# next and the tags `live`, `preview`, `preview1` and `alpha`.
 
 on:
   push:
-    branches: [main]
+    branches: [main, next]
     tags: [live, preview, preview1, alpha]
   pull_request:
   workflow_dispatch:
@@ -69,9 +70,9 @@ jobs:
           if-no-files-found: ignore
 
   build:
-    # a push of `live`, `preview` or `alpha` once its tests pass, a run by hand,
-    # or the deletion of `preview` or `alpha` (test skipped)
-    if: ${{ !failure() && !cancelled() && (github.ref == 'refs/tags/live' || github.ref == 'refs/tags/preview' || github.ref == 'refs/tags/preview1' || github.ref == 'refs/tags/alpha' || github.event_name == 'workflow_dispatch' || (github.event_name == 'delete' && github.event.ref_type == 'tag' && (github.event.ref == 'preview' || github.event.ref == 'preview1' || github.event.ref == 'alpha'))) }}
+    # a push of a page's tag or of the `next` branch once its tests pass, a run
+    # by hand, or the deletion of one other than `live` (test skipped)
+    if: ${{ !failure() && !cancelled() && (github.ref == 'refs/tags/live' || github.ref == 'refs/tags/preview' || github.ref == 'refs/tags/preview1' || github.ref == 'refs/tags/alpha' || github.ref == 'refs/heads/next' || github.event_name == 'workflow_dispatch' || (github.event_name == 'delete' && github.event.ref_type == 'tag' && (github.event.ref == 'preview' || github.event.ref == 'preview1' || github.event.ref == 'alpha')) || (github.event_name == 'delete' && github.event.ref_type == 'branch' && github.event.ref == 'next')) }}
     needs: test
     runs-on: ubuntu-24.04
     permissions:
@@ -81,7 +82,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0   # every tag, so live, preview and alpha are all at hand
+          fetch-depth: 0   # every tag and branch, so every page's commit is at hand
       - name: Site
         # every tracked file of each tagged commit but the tests, docs, tools and
         # repository files, so the step fits whatever layout that commit has; a
@@ -103,6 +104,10 @@ jobs:
               publish "refs/tags/$page" "_site/$page"
             fi
           done
+          # /next/: a branch, not a tag
+          if git rev-parse -q --verify refs/remotes/origin/next >/dev/null; then
+            publish refs/remotes/origin/next _site/next
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -126,17 +131,18 @@ jobs:
             mkdir -p "$fw/$tag"
             gh release download "$tag" -R gehee/fpvOS -D "$fw/$tag" -p '*.img' -p '*.fwu' || rm -rf "$fw/$tag"
           done < "$fw/tags"
-          for page in live preview preview1 alpha; do
+          for page in live preview preview1 alpha next; do
             out=_site/$page/firmware; [ "$page" = live ] && out=_site/firmware
             [ "$page" = live ] || [ -d "_site/$page" ] || continue
             src="$RUNNER_TEMP/src/$page"
-            git worktree add -q --detach "$src" "refs/tags/$page"
+            ref="refs/tags/$page"; [ "$page" = next ] && ref=refs/remotes/origin/next
+            git worktree add -q --detach "$src" "$ref"
             if [ ! -f "$src/tools/make-catalog.mjs" ]; then echo "$page: no catalog tool in its commit"; continue; fi
             if [ ! -f "$src/tools/build-page.sh" ]; then
               echo "$page: its commit has no tools/build-page.sh; this commit's copy runs in its checkout"
               cp tools/build-page.sh "$src/tools/build-page.sh"
             fi
-            echo "== $page, built by $(git rev-parse --short "refs/tags/$page^{commit}")"
+            echo "== $page, built by $(git rev-parse --short "$ref^{commit}")"
             bash "$src/tools/build-page.sh" "$page" "$PWD/$out" "$fw"
           done
       - name: Flasher Companion
@@ -171,6 +177,7 @@ jobs:
             [ -d "_site/$page" ] || continue
             entries+=("$page:$(named "refs/tags/$page"):named")
           done
+          [ ! -d _site/next ] || entries+=("next:$(named refs/remotes/origin/next):named")
           node "$tool" _site https://gehee.github.io/fpvOS_webapp/ "${entries[@]}"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v5

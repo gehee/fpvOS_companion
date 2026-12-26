@@ -5,7 +5,7 @@
 # from inside it. A page is never built by another page's tools.
 #
 #   tools/build-page.sh PAGE OUT FW
-# PAGE  'live' (the root page) or the page's tag (preview, preview1, alpha)
+# PAGE  'live' (the root page) or the page's tag or branch (preview, preview1, alpha, next)
 # OUT   the page's firmware folder in the site (created)
 # FW    fpvOS's release images, downloaded once by the workflow: FW/tags lists
 #       the release tags newest first, FW/<tag>/ holds each one's images
