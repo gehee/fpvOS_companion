@@ -76,6 +76,9 @@ const FAKE_APP = `(() => {
         args.onEvent.onmessage?.({ hostKey: 'fake' });
         if (/reboot/.test(e.command) && fake.reboot) throw fake.reboot;   // the link gone since the staging
         if (/reboot/.test(e.command)) { window.__ports = []; setTimeout(() => { window.__ports = [${JSON.stringify(FPVOS)}]; }, 300); return { exitStatus: 0, text: '' }; }
+        if (/echo UNSTAGED/.test(e.command)) return { exitStatus: 0, text: 'UNSTAGED\\n' };
+        // fake.hold: the upload under way until the check lets it end
+        if (args.input && fake.hold) await new Promise((r) => { window.__uploaded = r; });
         // the check (no input), then the staging (the installer as input);
         // a P1 Air answers at its first address (2.x: .99), as a ground unit at .100
         const last = fake.answer ?? 'STAGED', stock = 'STOCK ' + (fake.stock ? fake.stock : /HGLRC_VRXPro/.test(e.command) ? 'A1_GND HGLRC_VRXPro_V2.0.0B07 V1.0' : /A1_GND/.test(e.command) ? 'A1_GND SD10P_V2.0.0B03 V1.0' : /P1_SKY/.test(e.command) ? 'P1_SKY 2.1.2.rel V1.0' : 'P1_GND_COMMON 2.1.4.rel -') + '\\n';
@@ -308,6 +311,19 @@ try {
   check(wrong.todo.some((l) => /Install/i.test(l)), `wrong unit: the install step is not left undone (${wrong.todo.join(' | ')})`);
   check(!wrong.firmware && !wrong.flash, 'wrong unit: an install is offered');
   check(wrong.asked?.length > 0 && wrong.asked.every((c) => c === 'FIND_DEVICE'), `wrong unit: the unit was asked ${wrong.asked}`);
+
+  // 11. Cancel while the installer is sent: it is taken off the unit again,
+  // nothing restarts and no bootloader steps follow
+  await card({ steady: true, ssh: 3, hold: true, secrets: ['skyzone-steadydigital-stock-root'] }, 'SteadyDigital');
+  await until(`!document.querySelector('#flash').disabled`, 3000, 'Install ready (cancel)'); await click('#flash');
+  await until(`!!window.__uploaded && /Cancel/.test(document.querySelector('#flow-go').textContent)`, 10000, 'the upload, with Cancel');
+  await click('#flow-go'); await js('window.__uploaded()');
+  await until(`document.querySelector('#flow-list li[data-state="failed"]')`, 10000, 'Cancel ends the step');
+  const cancelled = await js(`({ detail: document.querySelector('#flow-list li[data-state="failed"] .detail').textContent, result: document.querySelector('#flow-result').textContent,
+    execs: window.__execs.map((x) => /reboot/.test(x.command) ? 'reboot' : /echo UNSTAGED/.test(x.command) ? 'undo' : x.input ? 'staging' : 'check').join(' '), calls: window.__calls })`);
+  check(cancelled.execs === 'check staging undo', `cancelled, on the unit: ${cancelled.execs}`);
+  check(cancelled.detail === 'Cancelled.' && /^Nothing was written to the unit's flash\./.test(cancelled.result), `cancelled, said: ${cancelled.detail} ${cancelled.result}`);
+  check(!cancelled.calls.includes('serial_open') && !cancelled.calls.includes('usb_open'), 'cancelled: the install went on');
 } catch (e) {
   failures.push(e.message);
 } finally {
