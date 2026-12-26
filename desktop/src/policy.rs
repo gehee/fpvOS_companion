@@ -78,7 +78,7 @@ pub const SECRETS: &[SecretUse] = &[
     // release environment (FPVOS_BETAFPV_STOCK_PASSWORDS), never in a repo.
     SecretUse { name: "betafpv-p1-stock-root", usb: (0x1d6b, 0x0101), remotes: &[[192, 168, 3, 99], [192, 168, 3, 100]], port: 22, user: "root" },
     // the SteadyDigital's and the Draco's stock (the same Artosyn system) have the same root password
-    SecretUse { name: "skyzone-steadydigital-stock-root", usb: (0x1d6b, 0x0210), remotes: &[[192, 168, 3, 99]], port: 22, user: "root" },
+    SecretUse { name: "skyzone-steadydigital-stock-root", usb: (0x1d6b, 0x0210), remotes: &[[192, 168, 3, 100], [192, 168, 3, 99]], port: 22, user: "root" },
     SecretUse { name: "hglrc-draco-stock-root", usb: (0x1d6b, 0x0210), remotes: &[[192, 168, 3, 99], [192, 168, 3, 100]], port: 22, user: "root" },
 ];
 
@@ -173,10 +173,11 @@ mod tests {
         assert!(secret_use(name, (0x1d6b, 0x0101), [192, 168, 3, 99], 22, "admin").is_err());
         assert!(secret_use(name, (0x1d6b, 0x0104), [192, 168, 3, 99], 22, "root").is_err());
         assert!(secret_use("another", (0x1d6b, 0x0101), [192, 168, 3, 99], 22, "root").is_err());
-        // the SteadyDigital's: its own USB id and address, and neither unit's for the other
+        // the SteadyDigital's: its own USB id and addresses, and neither unit's for the other
         let sd = "skyzone-steadydigital-stock-root";
         assert!(secret_use(sd, (0x1d6b, 0x0210), [192, 168, 3, 99], 22, "root").is_ok());
-        assert!(secret_use(sd, (0x1d6b, 0x0210), [192, 168, 3, 100], 22, "root").is_err());
+        assert!(secret_use(sd, (0x1d6b, 0x0210), [192, 168, 3, 100], 22, "root").is_ok());
+        assert!(secret_use(sd, (0x1d6b, 0x0210), [192, 168, 3, 1], 22, "root").is_err());
         assert!(secret_use(sd, (0x1d6b, 0x0101), [192, 168, 3, 99], 22, "root").is_err());
         assert!(secret_use(name, (0x1d6b, 0x0210), [192, 168, 3, 99], 22, "root").is_err());
         assert!(secret_use("hglrc-draco-stock-root", (0x1d6b, 0x0210), [192, 168, 3, 99], 22, "root").is_ok());

@@ -27,7 +27,9 @@ use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
 use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
 use smoltcp::socket::tcp;
 use smoltcp::time::Instant;
-use smoltcp::wire::{EthernetAddress, HardwareAddress, IpAddress, IpCidr, Ipv4Address};
+use smoltcp::wire::{
+    ArpOperation, ArpPacket, ArpRepr, EthernetAddress, EthernetFrame, EthernetProtocol, HardwareAddress, IpAddress, IpCidr, Ipv4Address,
+};
 
 /// The local socket the connection is handed out as.
 #[cfg(unix)]
@@ -85,11 +87,14 @@ pub trait FrameLink: Send {
 }
 
 /// Where to connect, and as whom.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct TunnelConfig {
     pub local: Ipv4Address,
     pub prefix_len: u8,
     pub remote: Ipv4Address,
+    /// Other addresses the unit may have instead, tried at the same time: the
+    /// first to take the connection is the one used.
+    pub others: Vec<Ipv4Address>,
     pub port: u16,
     pub connect_timeout: Duration,
 }
@@ -102,6 +107,7 @@ impl TunnelConfig {
             local: Ipv4Address::new(192, 168, 3, 50),
             prefix_len: 24,
             remote: Ipv4Address::new(192, 168, 3, 99),
+            others: Vec::new(),
             port: 22,
             connect_timeout: Duration::from_secs(10),
         }
@@ -114,9 +120,46 @@ impl TunnelConfig {
     }
 }
 
+impl TunnelConfig {
+    /// Every address tried, the likeliest first.
+    fn tried(&self) -> Vec<Ipv4Address> {
+        let mut all = vec![self.remote];
+        for &a in &self.others {
+            if !all.contains(&a) {
+                all.push(a);
+            }
+        }
+        all
+    }
+}
+
+/// "192.168.3.99:22 or 192.168.3.100:22"
+fn at(addresses: &[Ipv4Address], port: u16) -> String {
+    addresses.iter().map(|a| format!("{a}:{port}")).collect::<Vec<_>>().join(" or ")
+}
+
+/// An ARP request, "who has `remote`?", as a whole Ethernet frame.
+fn arp_request(mac: [u8; 6], local: Ipv4Address, remote: Ipv4Address) -> Vec<u8> {
+    let arp = ArpRepr::EthernetIpv4 {
+        operation: ArpOperation::Request,
+        source_hardware_addr: EthernetAddress(mac),
+        source_protocol_addr: local,
+        target_hardware_addr: EthernetAddress([0; 6]),
+        target_protocol_addr: remote,
+    };
+    let mut frame = EthernetFrame::new_unchecked(vec![0u8; EthernetFrame::<&[u8]>::header_len() + arp.buffer_len()]);
+    frame.set_dst_addr(EthernetAddress::BROADCAST);
+    frame.set_src_addr(EthernetAddress(mac));
+    frame.set_ethertype(EthernetProtocol::Arp);
+    arp.emit(&mut ArpPacket::new_unchecked(frame.payload_mut()));
+    frame.into_inner()
+}
+
 /// A connected tunnel: read and write `stream` as the TCP connection.
 pub struct Tunnel {
     pub stream: LocalStream,
+    /// The address that took the connection.
+    pub remote: Ipv4Address,
     worker: Option<JoinHandle<Result<(), String>>>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
@@ -144,15 +187,16 @@ impl Tunnel {
 /// Connect over `link` and return the connection as a local socket.
 pub fn open<L: FrameLink + 'static>(link: L, cfg: TunnelConfig) -> Result<Tunnel, String> {
     let (ours, theirs) = local_pair().map_err(|e| format!("local socket pair: {e}"))?;
-    let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+    let (ready_tx, ready_rx) = mpsc::channel::<Result<Ipv4Address, String>>();
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let stopped = stop.clone();
+    let (tried, port, timeout) = (cfg.tried(), cfg.port, cfg.connect_timeout);
     let worker = std::thread::Builder::new()
         .name("aio-net".into())
         .spawn(move || run(link, cfg, theirs, ready_tx, &stopped))
         .map_err(|e| format!("network worker: {e}"))?;
-    match ready_rx.recv_timeout(cfg.connect_timeout + Duration::from_secs(2)) {
-        Ok(Ok(())) => Ok(Tunnel { stream: ours, worker: Some(worker), stop }),
+    match ready_rx.recv_timeout(timeout + Duration::from_secs(2)) {
+        Ok(Ok(remote)) => Ok(Tunnel { stream: ours, remote, worker: Some(worker), stop }),
         Ok(Err(e)) => {
             let _ = worker.join();
             Err(e)
@@ -160,7 +204,7 @@ pub fn open<L: FrameLink + 'static>(link: L, cfg: TunnelConfig) -> Result<Tunnel
         Err(_) => {
             drop(ours);
             let _ = worker.join();
-            Err(format!("no connection to {}:{} (timed out)", cfg.remote, cfg.port))
+            Err(format!("no connection to {} (timed out)", at(&tried, port)))
         }
     }
 }
@@ -234,12 +278,14 @@ const IDLE_WAIT_MS: u32 = 2;
 /// After both sides are done, how long to keep stepping so our FIN and the
 /// last ACKs leave before the worker returns.
 const LINGER: Duration = Duration::from_secs(3);
+/// With several addresses to try, how often each is asked for.
+const ARP_EVERY: Duration = Duration::from_millis(250);
 
 fn run<L: FrameLink>(
     link: L,
     cfg: TunnelConfig,
     mut app: LocalStream,
-    ready: mpsc::Sender<Result<(), String>>,
+    ready: mpsc::Sender<Result<Ipv4Address, String>>,
     stop: &std::sync::atomic::AtomicBool,
 ) -> Result<(), String> {
     let start = StdInstant::now();
@@ -256,45 +302,70 @@ fn run<L: FrameLink>(
         let _ = addrs.push(IpCidr::new(IpAddress::Ipv4(cfg.local), cfg.prefix_len));
     });
 
-    let socket = tcp::Socket::new(
-        tcp::SocketBuffer::new(vec![0; TCP_BUFFER]),
-        tcp::SocketBuffer::new(vec![0; TCP_BUFFER]),
-    );
+    // One socket per address. A fresh local port each run, so a connection the
+    // unit still holds in TIME-WAIT from an earlier attempt is not hit again.
     let mut sockets = SocketSet::new(Vec::new());
-    let handle: SocketHandle = sockets.add(socket);
-    // A fresh local port each run, so a connection the unit still holds in
-    // TIME-WAIT from an earlier attempt is not hit again.
     let local_port = 49152 + (start.elapsed().as_nanos() as u16 % 16000);
-    {
-        let sock = sockets.get_mut::<tcp::Socket>(handle);
-        sock.connect(iface.context(), (IpAddress::Ipv4(cfg.remote), cfg.port), local_port)
+    let mut trying: Vec<(Ipv4Address, SocketHandle)> = Vec::new();
+    for (i, remote) in cfg.tried().into_iter().enumerate() {
+        let handle = sockets.add(tcp::Socket::new(
+            tcp::SocketBuffer::new(vec![0; TCP_BUFFER]),
+            tcp::SocketBuffer::new(vec![0; TCP_BUFFER]),
+        ));
+        sockets
+            .get_mut::<tcp::Socket>(handle)
+            .connect(iface.context(), (IpAddress::Ipv4(remote), cfg.port), local_port + i as u16)
             .map_err(|e| format!("connect: {e:?}"))?;
+        trying.push((remote, handle));
     }
 
-    // Connect.
+    // Connect: the first address to take it. smoltcp asks for one unknown
+    // address a second over the whole link, always the first socket's, so a
+    // silent first address would keep the others from ever being asked for:
+    // with several, this asks for each itself, and smoltcp learns from the replies.
     let deadline = StdInstant::now() + cfg.connect_timeout;
-    loop {
+    let mut ask_at = StdInstant::now();
+    let mut refused: Vec<Ipv4Address> = Vec::new();
+    let (remote, handle) = loop {
+        if trying.len() + refused.len() > 1 && StdInstant::now() >= ask_at {
+            for &(remote, _) in &trying {
+                if let Err(e) = dev.link.send_frame(&arp_request(mac, cfg.local, remote)) {
+                    let _ = ready.send(Err(e.clone()));
+                    return Err(e);
+                }
+            }
+            ask_at = StdInstant::now() + ARP_EVERY;
+        }
         if let Err(e) = step(&mut iface, &mut dev, &mut sockets, now()) {
             let _ = ready.send(Err(e.clone()));
             return Err(e);
         }
-        let sock = sockets.get_mut::<tcp::Socket>(handle);
-        match sock.state() {
-            tcp::State::Established => break,
-            tcp::State::Closed => {
-                let e = format!("{}:{} refused the connection", cfg.remote, cfg.port);
-                let _ = ready.send(Err(e.clone()));
-                return Err(e);
-            }
-            _ => {}
+        if let Some(&won) = trying.iter().find(|(_, h)| sockets.get::<tcp::Socket>(*h).state() == tcp::State::Established) {
+            break won;
         }
-        if StdInstant::now() >= deadline {
-            let e = format!("no answer from {}:{} (is the unit on stock and plugged in?)", cfg.remote, cfg.port);
+        trying.retain(|&(remote, h)| {
+            let closed = sockets.get::<tcp::Socket>(h).state() == tcp::State::Closed;
+            if closed {
+                refused.push(remote);
+            }
+            !closed
+        });
+        if trying.is_empty() {
+            let e = format!("{} refused the connection", at(&refused, cfg.port));
             let _ = ready.send(Err(e.clone()));
             return Err(e);
         }
+        if StdInstant::now() >= deadline {
+            let e = format!("no answer from {} (is the unit on stock and plugged in?)", at(&cfg.tried(), cfg.port));
+            let _ = ready.send(Err(e.clone()));
+            return Err(e);
+        }
+    };
+    // The others are dropped: a reset to one that answered as well.
+    for &(_, h) in trying.iter().filter(|(_, h)| *h != handle) {
+        sockets.get_mut::<tcp::Socket>(h).abort();
     }
-    let _ = ready.send(Ok(()));
+    let _ = ready.send(Ok(remote));
 
     app.set_nonblocking(true).map_err(|e| format!("local socket: {e}"))?;
     let mut to_app: Vec<u8> = Vec::new(); // received over TCP, not yet given to the app
@@ -306,7 +377,7 @@ fn run<L: FrameLink>(
     loop {
         step(&mut iface, &mut dev, &mut sockets, now())?;
         if stop.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err(format!("{}:{} stopped answering: the connection was dropped unclosed", cfg.remote, cfg.port));
+            return Err(format!("{}:{} stopped answering: the connection was dropped unclosed", remote, cfg.port));
         }
         let sock = sockets.get_mut::<tcp::Socket>(handle);
 
@@ -371,7 +442,7 @@ fn run<L: FrameLink>(
                 let _ = app.shutdown(Shutdown::Write);
             }
             if state == tcp::State::Closed && !app_done {
-                return Err(format!("{}:{} closed the connection", cfg.remote, cfg.port));
+                return Err(format!("{}:{} closed the connection", remote, cfg.port));
             }
             return Ok(());
         }
@@ -471,8 +542,19 @@ pub(crate) mod testkit {
     fn unit(
         link: End,
         port: u16,
+        serve: impl FnMut(&mut tcp::Socket, bool) -> bool + Send + 'static,
+    ) -> JoinHandle<()> {
+        unit_at(link, &[UNIT_IP], port, serve)
+    }
+
+    /// The same at other addresses: the unit has all of `ips`.
+    fn unit_at(
+        link: End,
+        ips: &[Ipv4Address],
+        port: u16,
         mut serve: impl FnMut(&mut tcp::Socket, bool) -> bool + Send + 'static,
     ) -> JoinHandle<()> {
+        let ips = ips.to_vec();
         std::thread::spawn(move || {
             let start = StdInstant::now();
             let now = || Instant::from_millis(start.elapsed().as_millis() as i64);
@@ -481,7 +563,9 @@ pub(crate) mod testkit {
             let mut iface =
                 Interface::new(Config::new(HardwareAddress::Ethernet(EthernetAddress(mac))), &mut dev, now());
             iface.update_ip_addrs(|a| {
-                let _ = a.push(IpCidr::new(IpAddress::Ipv4(UNIT_IP), 24));
+                for &ip in &ips {
+                    let _ = a.push(IpCidr::new(IpAddress::Ipv4(ip), 24));
+                }
             });
             let mut sockets = SocketSet::new(Vec::new());
             let h = sockets.add(tcp::Socket::new(
@@ -512,8 +596,12 @@ pub(crate) mod testkit {
 
     /// A unit that answers each byte with `f(byte)` and closes after the PC.
     pub fn echo_unit(link: End, port: u16, f: fn(u8) -> u8) -> JoinHandle<()> {
+        echo_unit_at(link, &[UNIT_IP], port, f)
+    }
+
+    pub fn echo_unit_at(link: End, ips: &[Ipv4Address], port: u16, f: fn(u8) -> u8) -> JoinHandle<()> {
         let mut buf = vec![0u8; CHUNK];
-        unit(link, port, move |s, opened| {
+        unit_at(link, ips, port, move |s, opened| {
             if s.can_recv() && s.can_send() {
                 let room = s.send_capacity() - s.send_queue();
                 let n = s.recv_slice(&mut buf[..room.min(CHUNK)]).unwrap();
@@ -677,5 +765,42 @@ mod tests {
         let cfg = TunnelConfig { connect_timeout: Duration::from_millis(500), ..TunnelConfig::stock_aio() };
         let err = open(pc, cfg).err().expect("must fail");
         assert!(err.contains("no answer"), "{err}");
+    }
+
+    const OTHER_IP: Ipv4Address = Ipv4Address::new(192, 168, 3, 100);
+
+    /// Both of stock's addresses tried at once, .99 named first.
+    fn either() -> TunnelConfig {
+        TunnelConfig { others: vec![OTHER_IP], connect_timeout: Duration::from_secs(5), ..TunnelConfig::stock_aio() }
+    }
+
+    /// The unit at either address, or at both: found without the silent one's
+    /// time running out first, and the connection carries bytes.
+    #[test]
+    fn several_addresses_at_once_the_one_that_answers_is_used() {
+        for (ips, want) in [(vec![UNIT_IP], UNIT_IP), (vec![OTHER_IP], OTHER_IP), (vec![UNIT_IP, OTHER_IP], UNIT_IP)] {
+            let (pc, unit) = cable();
+            let server = echo_unit_at(unit, &ips, 22, |b| b ^ 0x5a);
+            let began = StdInstant::now();
+            let mut t = open(pc, either()).expect("connect");
+            assert!(began.elapsed() < Duration::from_secs(3), "{ips:?}: {:?}", began.elapsed());
+            // at both, either may win: there is one listening socket
+            assert!(t.remote == want || ips.len() > 1, "{ips:?}: {}", t.remote);
+            t.stream.write_all(&[1, 2, 3]).unwrap();
+            t.stream.shutdown(Shutdown::Write).unwrap();
+            let mut got = Vec::new();
+            t.stream.read_to_end(&mut got).unwrap();
+            assert_eq!(got, [1 ^ 0x5a, 2 ^ 0x5a, 3 ^ 0x5a]);
+            t.finish().expect("worker");
+            server.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn several_addresses_and_no_answer_names_them_all() {
+        let (pc, _unit) = cable();
+        let cfg = TunnelConfig { connect_timeout: Duration::from_millis(500), ..either() };
+        let err = open(pc, cfg).err().expect("must fail");
+        assert!(err.starts_with("no answer from 192.168.3.99:22 or 192.168.3.100:22"), "{err}");
     }
 }

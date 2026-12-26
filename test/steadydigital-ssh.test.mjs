@@ -65,11 +65,13 @@ test('its profile takes the SSH path: its own secret and USB id, the bootloader 
 });
 
 // stock at `at` alone
-function app(at, answers = {}) {
+function app(at, answers = {}, modules = { net: 1, ssh: 2 }) {
   const calls = [];
-  return { calls, ssh: { exec: async (req) => {
+  return { calls, modules, ssh: { exec: async (req) => {
     calls.push(req);
-    if (req.link.remote.join('.') !== at) throw new Error(`no answer from ${req.link.remote.join('.')}:22 (is the unit on stock and plugged in?)`);
+    const tried = [req.link.remote, ...(modules.ssh >= 3 ? req.link.others ?? [] : [])].map((r) => r.join('.'));
+    if (!tried.includes(at)) throw new Error(`no answer from ${tried.map((r) => `${r}:22`).join(' or ')} (is the unit on stock and plugged in?)`);
+    req.onEvent?.({ link: 'Sirius', ...(modules.ssh >= 3 ? { remote: at.split('.').map(Number) } : {}) });
     if (/reboot/.test(req.command)) return { exitStatus: 0, text: '' };
     const stock = 'STOCK A1_GND SD10P_V2.0.0B03 V1.0\n';
     return req.input ? { exitStatus: 0, text: `${stock}CHECKED\nSTAGED\n` } : (answers.check ?? { exitStatus: 0, text: `${stock}CHECKED\n` });
@@ -77,21 +79,39 @@ function app(at, answers = {}) {
 }
 const stage = async (a, more = {}) => stageP1Installer({ app: a, auth: { secret: STEADYDIGITAL_SSH_SECRET }, assets: await loadSteadyDigitalBootstrap({ fetcher }), wait: async () => {}, ...more });
 
-test('staged at 192.168.3.99 on 1d6b:0210, this computer on the same subnet, with its own secret', async () => {
-  const a = app('192.168.3.99'), read = [];
+test('staged at 192.168.3.100 on 1d6b:0210, this computer on the same subnet, with its own secret', async () => {
+  const a = app('192.168.3.100'), read = [];
   await stage(a, { onStock: (s) => read.push(s) });
   assert.equal(a.calls.length, 3, 'the check, the staging, the restart');
   for (const c of a.calls) {
     assert.deepEqual([c.link.vendorId, c.link.productId], [STEADYDIGITAL_STOCK_NET_USB.vendorId, STEADYDIGITAL_STOCK_NET_USB.productId]);
-    assert.deepEqual(c.link.remote, [192, 168, 3, 99]);
+    assert.deepEqual(c.link.remote, [192, 168, 3, 100]);
+    assert.equal(c.link.others, undefined, 'an app that tries one at a time is given one');
     assert.deepEqual(c.link.local, [...c.link.remote.slice(0, 3), 50]);
     assert.equal(c.secret, STEADYDIGITAL_SSH_SECRET);
   }
-  assert.deepEqual(read, [{ product: 'A1_GND', version: 'SD10P_V2.0.0B03', hardware: 'V1.0', address: '192.168.3.99' }]);
+  assert.deepEqual(read, [{ product: 'A1_GND', version: 'SD10P_V2.0.0B03', hardware: 'V1.0', address: '192.168.3.100' }]);
+});
+
+test('at either address: in turn in an app with ssh 2, both at once with ssh 3; the one that answers gets the installer', async () => {
+  for (const at of ['192.168.3.100', '192.168.3.99']) {
+    const tried = (a) => a.calls.map((c) => [c.link.remote, ...(c.link.others ?? [])].map((r) => r[3]).join('+'));
+    const last = at.split('.')[3];
+    const old = app(at), now = app(at, {}, { net: 1, ssh: 3 }), read = [], said = [];
+    await stage(old);
+    assert.deepEqual(tried(old), [...(last === '99' ? ['100', '99'] : ['100']), last, last]);
+    await stage(now, { onStock: (s) => read.push(s.address), status: (t) => said.push(t) });
+    assert.deepEqual(tried(now), ['100+99', last, last], 'one check on both, then the one that answered');
+    assert.deepEqual(read, [at]);
+    assert.ok(said[0].includes('192.168.3.100 or 192.168.3.99'), said[0]);
+  }
+  const none = app('nowhere', {}, { net: 1, ssh: 3 });
+  await assert.rejects(stage(none), (e) => e instanceof SshRefused && /192\.168\.3\.100 or 192\.168\.3\.99/.test(e.message));
+  assert.equal(none.calls.length, 3, 'three tries, each on both');
 });
 
 test('no answer, or stock refusing: SshRefused, so the bootloader steps', async () => {
-  await assert.rejects(stage(app('nowhere')), (e) => e instanceof SshRefused && /192\.168\.3\.99/.test(e.message));
+  await assert.rejects(stage(app('nowhere')), (e) => e instanceof SshRefused && /192\.168\.3\.100 or 192\.168\.3\.99/.test(e.message));
   await assert.rejects(stage(app('192.168.3.99', { check: { exitStatus: 3, text: 'STOCK A1_GND SD10P_V2.0.1B01 V1.0\nREFUSED: stock version not tested for this install: SD10P_V2.0.1B01\n' } })),
     (e) => e instanceof SshRefused && /SD10P_V2\.0\.1B01/.test(e.message));
 });

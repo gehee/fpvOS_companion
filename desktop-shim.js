@@ -139,6 +139,8 @@
   const ssh = Object.freeze({
     // A command on the unit over `net` (link) or, ssh 2, on a host the
     // app allows on this computer's own network (system: { host, port }):
+    // (ssh 3: link.others, more addresses tried at the same time as
+    // link.remote; { link, remote } says which one answered):
     // { link | system, user, password | secret, command, input (bytes, its
     // standard input), onEvent } with events { link } { hostKey } { sent }
     // { line } { quiet }. Resolves { exitStatus, text }. `secret` names one

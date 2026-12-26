@@ -24,6 +24,9 @@ pub struct Link {
     pub local: [u8; 4],
     pub prefix: u8,
     pub remote: [u8; 4],
+    /// (ssh 3) other addresses the unit may have, tried at the same time.
+    #[serde(default)]
+    pub others: Vec<[u8; 4]>,
     pub port: u16,
     #[serde(default = "ten")]
     pub connect_timeout_ms: u64,
@@ -33,12 +36,23 @@ fn ten() -> u64 {
     10_000
 }
 
+/// How many `others` a link may name.
+const MAX_OTHERS: usize = 3;
+
 impl Link {
+    /// Every address this link may connect to.
+    fn remotes(&self) -> impl Iterator<Item = [u8; 4]> + '_ {
+        std::iter::once(self.remote).chain(self.others.iter().copied())
+    }
+
     fn check(&self) -> Result<(), String> {
         if !policy::net_allowed(self.vendor_id, self.product_id) {
             return Err("Not a USB network this app opens.".into());
         }
-        policy::link_addresses(self.local, self.prefix, self.remote)
+        if self.others.len() > MAX_OTHERS {
+            return Err("Too many addresses for one link.".into());
+        }
+        self.remotes().try_for_each(|r| policy::link_addresses(self.local, self.prefix, r))
     }
 
     fn config(&self) -> net::TunnelConfig {
@@ -47,6 +61,7 @@ impl Link {
             local: a(self.local),
             prefix_len: self.prefix,
             remote: a(self.remote),
+            others: self.others.iter().copied().map(a).collect(),
             port: self.port,
             connect_timeout: Duration::from_millis(self.connect_timeout_ms.clamp(1000, 60_000)),
         }
@@ -175,7 +190,7 @@ fn secret_passwords(value: &str) -> Vec<String> {
 }
 
 /// Run `exec.command` over SSH with `input` as its standard input. Events to
-/// `sink`: {"link"}, {"hostKey"}, {"sent"}, {"line"}, {"quiet"}; the result
+/// `sink`: {"link", "remote" (the unit's address that answered)}, {"hostKey"}, {"sent"}, {"line"}, {"quiet"}; the result
 /// is {exitStatus, text}. An error that leaves "nothing was sent" true is
 /// {"notReached": true} in its message's place, for the page to retry on.
 pub fn exec(exec: Exec, input: Vec<u8>, sink: Sink) -> Result<serde_json::Value, String> {
@@ -194,7 +209,10 @@ pub fn exec(exec: Exec, input: Vec<u8>, sink: Sink) -> Result<serde_json::Value,
             let Some(link) = &exec.link else {
                 return Err(format!("The app's \"{name}\" goes over a unit's USB link only."));
             };
-            policy::secret_use(name, (link.vendor_id, link.product_id), link.remote, link.port, &exec.user)?;
+            // any of them may be the one that answers, so each must be allowed
+            for remote in link.remotes() {
+                policy::secret_use(name, (link.vendor_id, link.product_id), remote, link.port, &exec.user)?;
+            }
             secret_passwords(&policy::secret(name).ok_or_else(|| format!("This build of the app has no secret \"{name}\"."))?)
         }
         (None, None) => return Err("No password.".into()),
@@ -203,7 +221,7 @@ pub fn exec(exec: Exec, input: Vec<u8>, sink: Sink) -> Result<serde_json::Value,
     let carrier = match (&exec.link, &exec.system) {
         (Some(link), _) => {
             let (tunnel, what) = link.connect()?;
-            sink(Event::Json(serde_json::json!({ "link": what })));
+            sink(Event::Json(serde_json::json!({ "link": what, "remote": tunnel.remote.octets() })));
             Carrier::Link(tunnel)
         }
         (_, Some(sys)) => {
@@ -255,7 +273,7 @@ mod tests {
         exec(e, Vec::new(), Box::new(|_| {})).expect_err("a secret outside its bounds")
     }
     fn stock_link(remote: [u8; 4], port: u16) -> Link {
-        Link { vendor_id: 0x1d6b, product_id: 0x0101, local: [192, 168, 3, 50], prefix: 24, remote, port, connect_timeout_ms: 1000 }
+        Link { vendor_id: 0x1d6b, product_id: 0x0101, local: [192, 168, 3, 50], prefix: 24, remote, others: vec![], port, connect_timeout_ms: 1000 }
     }
 
     // Refused before any connection, and before the secret's value is looked
@@ -272,6 +290,19 @@ mod tests {
         assert_eq!(ask(Some(stock_link([192, 168, 3, 98], 22)), None, "root"), not_for);
         assert_eq!(ask(Some(stock_link([192, 168, 3, 99], 2222)), None, "root"), not_for);
         assert_eq!(ask(Some(stock_link([192, 168, 3, 99], 22)), None, "admin"), not_for);
+    }
+    #[test]
+    fn a_secret_needs_every_address_tried_to_be_its_units() {
+        let not_for = format!("The app's \"{STOCK}\" is not for that unit, address or user.");
+        let with = |others| Link { others, ..stock_link([192, 168, 3, 99], 22) };
+        assert_eq!(ask(Some(with(vec![[192, 168, 3, 100], [192, 168, 3, 1]])), None, "root"), not_for);
+        // off the link's subnet, or a scan of it: refused with any password
+        assert!(with(vec![[192, 168, 4, 99]]).check().is_err());
+        assert!(with(vec![[192, 168, 3, 100]; 4]).check().is_err());
+        assert!(with(vec![[192, 168, 3, 100]]).check().is_ok());
+        // a page from before `others` names none
+        let old: Link = serde_json::from_str(r#"{"vendorId":7531,"productId":257,"local":[192,168,3,50],"prefix":24,"remote":[192,168,3,99],"port":22}"#).unwrap();
+        assert!(old.others.is_empty());
     }
     #[test]
     fn a_secret_is_a_comma_separated_list() {
