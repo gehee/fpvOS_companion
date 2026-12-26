@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "version": "bootstrap-v1",
+  "board": "draco",
+  "board_id": 1146241871,
+  "source": "https://github.com/gehee/fpvOS",
+  "source_commit": "5ad5473b4cf4423efc4bc352b79adcffb298ea39",
+  "stock": {
+    "product": null,
+    "versions": [
+      "HGLRC_VRXPro_V2.0.0B07"
+    ],
+    "start_clean_system_sha256": {
+      "HGLRC_VRXPro_V2.0.0B07": "dc802e48d52086fdfb8c7681d1133d4ad790fc2d107b8259f478bb035dd3b132"
+    }
+  },
+  "files": {
+    "fpvos-update-draco.xz": {
+      "size": 483916,
+      "sha256": "67185d509f18b17ada0e55973756093c6dd5f85d6fb11eeeec2cfc4e11939720"
+    },
+    "bootstrap.sh": {
+      "size": 897,
+      "sha256": "75cb08d8b9b118d22194a70ca6fbb6078149eca8f4b22ccdf827eba2c2ff95a5"
+    }
+  }
+}

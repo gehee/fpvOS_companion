@@ -14,6 +14,10 @@
 //     unit it is not for): the install stops at that step, with the unit to
 //     choose, and nothing is sent to it
 //
+//   - a stock SteadyDigital (1d6b:0210): its own installer, secret, USB id and
+//     address; an app that does not open that id goes by the bootloader, with
+//     nothing about SSH on the card
+//
 //   - a report (app.js reportParts, report/sources.js): with no unit on a
 //     serial port, a receiver's own logs are read over fpvOS's SSH at the
 //     address its card is read at, by the page's fixed commands;
@@ -32,6 +36,7 @@ const fwu = path.join(out, 'p1-gnd.fwu');
 fs.writeFileSync(fwu, new Uint8Array(64));
 
 const SIRIUS = { path: '/dev/cu.usbmodem1101', usbVendorId: 0x1d6b, usbProductId: 0x0101, serialNumber: '', product: 'Sirius', manufacturer: '' };
+const STEADY = { ...SIRIUS, usbProductId: 0x0210 };
 const FPVOS = { path: '/dev/cu.usbmodem3101', usbVendorId: 0x1d6b, usbProductId: 0x0104, serialNumber: 'fpvos-p1-gnd', product: 'P1 ground unit - fpvOS [bootstrap]', manufacturer: 'fpvOS' };
 
 // A Mac with a stock P1 ground unit. sessionStorage 'fake': { secrets, answer }
@@ -40,10 +45,10 @@ const FPVOS = { path: '/dev/cu.usbmodem3101', usbVendorId: 0x1d6b, usbProductId:
 const FAKE_APP = `(() => {
   const fake = JSON.parse(sessionStorage.getItem('fake') ?? '{}');
   Object.defineProperty(globalThis, 'FPVOS_DESKTOP', { value: Object.freeze({ version: '1.2.7', os: fake.os ?? 'macos',
-    modules: { serial: 1, usb: 1, driver: 1, net: 1, ssh: 2 }, usb: [{ vendorId: 0x1d6b, productId: 0x0100 }], net: [{ vendorId: 0x1d6b, productId: 0x0101 }], secrets: fake.secrets ?? [],
+    modules: { serial: 1, usb: 1, driver: 1, net: 1, ssh: fake.ssh ?? 2 }, usb: [{ vendorId: 0x1d6b, productId: 0x0100 }], net: fake.net ?? [{ vendorId: 0x1d6b, productId: 0x0101 }, { vendorId: 0x1d6b, productId: 0x0210 }], secrets: fake.secrets ?? [],
     ...(fake.systemSsh ? { systemSsh: fake.systemSsh } : {}) }) });
   const calls = window.__calls = [], execs = window.__execs = [], blobs = new Map();
-  window.__ports = [${JSON.stringify(SIRIUS)}];
+  window.__ports = [fake.steady ? ${JSON.stringify(STEADY)} : ${JSON.stringify(SIRIUS)}];
   window.__TAURI__ = { core: { Channel: class { onmessage = null; }, invoke: async (cmd, args) => {
     calls.push(cmd);
     switch (cmd) {
@@ -65,13 +70,18 @@ const FAKE_APP = `(() => {
           if (/kestrel-gnd\\/current\\.log/.test(e.command)) return { exitStatus: 0, text: 'kestrel: started\\n' };
           return { exitStatus: 3, text: '' };
         }
-        execs.push({ command: e.command, user: e.user, secret: e.secret, password: e.password, remote: e.link?.remote, input: args.input ? blobs.get(args.input) : 0 });
+        execs.push({ command: e.command, user: e.user, secret: e.secret, password: e.password, remote: e.link?.remote, others: e.link?.others, usb: e.link?.productId, input: args.input ? blobs.get(args.input) : 0 });
+        // ssh 3: the last of the addresses given is the one that answers
+        if (fake.ssh >= 3) args.onEvent.onmessage?.({ link: 'fake', remote: e.link.others?.at(-1) ?? e.link.remote });
         args.onEvent.onmessage?.({ hostKey: 'fake' });
         if (/reboot/.test(e.command) && fake.reboot) throw fake.reboot;   // the link gone since the staging
         if (/reboot/.test(e.command)) { window.__ports = []; setTimeout(() => { window.__ports = [${JSON.stringify(FPVOS)}]; }, 300); return { exitStatus: 0, text: '' }; }
+        if (/echo UNSTAGED/.test(e.command)) return { exitStatus: 0, text: 'UNSTAGED\\n' };
+        // fake.hold: the upload under way until the check lets it end
+        if (args.input && fake.hold) await new Promise((r) => { window.__uploaded = r; });
         // the check (no input), then the staging (the installer as input);
         // a P1 Air answers at its first address (2.x: .99), as a ground unit at .100
-        const last = fake.answer ?? 'STAGED', stock = 'STOCK ' + (/P1_SKY/.test(e.command) ? 'P1_SKY 2.1.2.rel V1.0' : 'P1_GND_COMMON 2.1.4.rel -') + '\\n';
+        const last = fake.answer ?? 'STAGED', stock = 'STOCK ' + (fake.stock ? fake.stock : /HGLRC_VRXPro/.test(e.command) ? 'A1_GND HGLRC_VRXPro_V2.0.0B07 V1.0' : /A1_GND/.test(e.command) ? 'A1_GND SD10P_V2.0.0B03 V1.0' : /P1_SKY/.test(e.command) ? 'P1_SKY 2.1.2.rel V1.0' : 'P1_GND_COMMON 2.1.4.rel -') + '\\n';
         if (/^REFUSED/.test(last)) return { exitStatus: 3, text: stock + last + '\\n' };
         if (!args.input) return { exitStatus: 0, text: stock + 'CHECKED\\n' };
         return { exitStatus: last === 'STAGED' ? 0 : 3, text: stock + 'CHECKED\\n' + last + '\\n' };
@@ -112,7 +122,7 @@ async function card(fake, unit = 'P1 HD VRX') {
   await js(`sessionStorage.setItem('fake', ${JSON.stringify(JSON.stringify(fake))}); localStorage.clear()`);
   await cdp('Page.navigate', { url: `${harness.origin}/?run=${runs}b#flasher` });
   await until(`document.readyState === 'complete' && !!globalThis.fpvosDesktop?.devices`, 10000, 'page loaded');
-  await until(`[...document.querySelector('#device-select').options].some((o) => /Stock/.test(o.text))`, 5000, 'stock P1 listed');
+  await until(`[...document.querySelector('#device-select').options].some((o) => /stock|SteadyDigital/i.test(o.text))`, 5000, "stock unit listed");
   await js(`document.querySelector('#header-connect').click()`);
   await until(`document.querySelector('#unit-choice').open`, 5000, 'which unit');
   await js(`[...document.querySelectorAll('#unit-choice-options button')].find((b) => b.textContent.includes(${JSON.stringify(unit)})).click()`);
@@ -235,7 +245,53 @@ try {
   check(/installer is on the unit and starts by itself/.test(unsent.result) && !/Nothing was written/.test(unsent.result), `restart not sent, advice: ${unsent.result}`);
   check(!unsent.calls.includes('usb_open') && unsent.execs === 5, `restart not sent: ${unsent.execs} ssh commands, ${unsent.calls.join(' ')}`);
 
-  // 7. what comes up after the restart says its flash is another unit's (the
+  // 7. a stock SteadyDigital: its own installer over its own USB network
+  await card({ steady: true, secrets: ['betafpv-p1-stock-root', 'skyzone-steadydigital-stock-root'] }, 'SteadyDigital');
+  check((await step(0))?.label === 'Send the fpvOS installer over USB', `SteadyDigital first step: ${JSON.stringify(await step(0))}`);
+  check(await js(`document.querySelector('#flow-password-row').hidden`), 'SteadyDigital: asked for a password the app has');
+  await until(`!document.querySelector('#flash').disabled`, 3000, 'SteadyDigital Install ready'); await click('#flash');
+  await until(`window.__calls.includes('serial_open') || document.querySelector('#flow-list li[data-state="failed"]')`, 20000, 'SteadyDigital on to the installer');
+  await harness.screenshot('ssh-steadydigital-staged');
+  const steady = await js('window.__execs');
+  check(steady.length === 3 && /"A1_GND"/.test(steady[1]?.command) && /'"SD10P_V2\.0\.0B03"'/.test(steady[1]?.command), `SteadyDigital staging command: ${steady.length} ${steady[1]?.command?.slice(0, 80)}`);
+  check(steady.every((x) => x.usb === 0x0210 && JSON.stringify(x.remote) === '[192,168,3,100]' && !x.others && x.secret === 'skyzone-steadydigital-stock-root'), `SteadyDigital's link and secret: ${JSON.stringify(steady.map((x) => [x.usb, x.remote, x.secret]))}`);
+  check(steady[1]?.input > 450_000 && /reboot/.test(steady[2]?.command ?? ''), `SteadyDigital staged and restarted: input ${steady[1]?.input}`);
+  check((await step(1))?.state === 'done' && /fpvOS installer/.test((await step(1))?.label), `SteadyDigital restart step: ${JSON.stringify(await step(1))}`);
+  check(!(await js('window.__calls')).includes('usb_open'), 'SteadyDigital: the bootloader was used after staging');
+  // an app that tries several addresses at once: both in one go, the rest at the one that answered
+  await card({ steady: true, ssh: 3, secrets: ['skyzone-steadydigital-stock-root'] }, 'SteadyDigital');
+  await until(`!document.querySelector('#flash').disabled`, 3000, 'SteadyDigital (ssh 3) Install ready'); await click('#flash');
+  await until(`window.__calls.includes('serial_open') || document.querySelector('#flow-list li[data-state="failed"]')`, 20000, 'SteadyDigital (ssh 3) on to the installer');
+  const atOnce = (await js('window.__execs')).map((x) => [x.remote, ...(x.others ?? [])].map((r) => r[3]).join('+')).join(' ');
+  check(atOnce === '100+99 99 99', `SteadyDigital's addresses, tried at once: ${atOnce}`);
+  // an app from before it opens that USB network: the bootloader steps, and no password asked for
+  await card({ steady: true, secrets: ['betafpv-p1-stock-root'], net: [{ vendorId: 0x1d6b, productId: 0x0101 }] }, 'SteadyDigital');
+  check((await step(0))?.label === 'Restart into the bootloader', `an older app, SteadyDigital first step: ${JSON.stringify(await step(0))}`);
+  check(await js(`document.querySelector('#flow-password-row').hidden`), 'an older app: a password asked for that it cannot use');
+
+  // 8. a stock Draco on that same USB id: its own installer, address and secret
+  const sharedPort = ['skyzone-steadydigital-stock-root', 'hglrc-draco-stock-root'];
+  await card({ steady: true, secrets: sharedPort }, 'HGLRC Draco');
+  check((await step(0))?.label === 'Send the fpvOS installer over USB', `Draco first step: ${JSON.stringify(await step(0))}`);
+  await until(`!document.querySelector('#flash').disabled`, 3000, 'Draco Install ready'); await click('#flash');
+  await until(`window.__calls.includes('serial_open') || document.querySelector('#flow-list li[data-state="failed"]')`, 20000, 'Draco on to the installer');
+  const draco = await js('window.__execs');
+  check(draco.length === 3 && /'"HGLRC_VRXPro_V2\.0\.0B07"'/.test(draco[1]?.command) && draco[1]?.input > 450_000, `Draco staging command: ${draco.length} ${draco[1]?.command?.slice(0, 80)}`);
+  check(draco.every((x) => x.usb === 0x0210 && JSON.stringify(x.remote) === '[192,168,3,99]' && x.secret === 'hglrc-draco-stock-root'), `Draco's link and secret: ${JSON.stringify(draco.map((x) => [x.usb, x.remote, x.secret]))}`);
+
+  // 9. the Draco chosen for a stock SteadyDigital: stock says what it is, and
+  // the install stops there, before the bootloader steps and with nothing sent
+  await card({ steady: true, secrets: sharedPort, stock: 'A1_GND SD10P_V2.0.0B03 V1.0', answer: 'REFUSED: stock version not tested for this install: SD10P_V2.0.0B03' }, 'HGLRC Draco');
+  await until(`!document.querySelector('#flash').disabled`, 3000, 'wrong unit Install ready'); await click('#flash');
+  await until(`document.querySelector('#flow-list li[data-state="failed"]')`, 20000, 'the wrong stock unit fails the first step');
+  await harness.screenshot('ssh-wrong-stock');
+  const notDraco = await js(`({ detail: document.querySelector('#flow-list li[data-state="failed"] .detail').textContent, result: document.querySelector('#flow-result').textContent, execs: window.__execs.map((e) => !!e.input), calls: window.__calls })`);
+  check(notDraco.detail === 'This unit is a SteadyDigital, not a Draco. Nothing was written to it.', `wrong stock unit, step: ${notDraco.detail}`);
+  check(notDraco.result === "Nothing was written to the unit's flash. It is still on stock. Press Connect and choose Skyzone SteadyDigital.", `wrong stock unit, advice: ${notDraco.result}`);
+  check(notDraco.execs.length === 1 && !notDraco.execs[0], `wrong stock unit: ${notDraco.execs.length} commands sent`);
+  check(!notDraco.calls.includes('usb_open') && !notDraco.calls.includes('serial_open'), `wrong stock unit: ${notDraco.calls.join(' ')}`);
+
+  // 10. what comes up after the restart says its flash is another unit's (the
   // SteadyDigital's and the Draco's recoveries say so, loaded on the other):
   // the install stops where it connects, names the unit and the one to choose,
   // and asks the unit for nothing but what it is
@@ -255,6 +311,21 @@ try {
   check(wrong.todo.some((l) => /Install/i.test(l)), `wrong unit: the install step is not left undone (${wrong.todo.join(' | ')})`);
   check(!wrong.firmware && !wrong.flash, 'wrong unit: an install is offered');
   check(wrong.asked?.length > 0 && wrong.asked.every((c) => c === 'FIND_DEVICE'), `wrong unit: the unit was asked ${wrong.asked}`);
+
+  // 11. Cancel while the installer is sent: it is taken off the unit again,
+  // nothing restarts and no bootloader steps follow
+  await card({ steady: true, ssh: 3, hold: true, secrets: ['skyzone-steadydigital-stock-root'] }, 'SteadyDigital');
+  await until(`!document.querySelector('#flash').disabled`, 3000, 'Install ready (cancel)'); await click('#flash');
+  await until(`!!window.__uploaded && /Cancel/.test(document.querySelector('#flow-go').textContent)`, 10000, 'the upload, with Cancel');
+  await click('#flow-go');
+  check((await step(0))?.detail === 'Cancelling…', `Cancel is said at once: ${JSON.stringify(await step(0))}`);
+  await js('window.__uploaded()');
+  await until(`document.querySelector('#flow-list li[data-state="failed"]')`, 10000, 'Cancel ends the step');
+  const cancelled = await js(`({ detail: document.querySelector('#flow-list li[data-state="failed"] .detail').textContent, result: document.querySelector('#flow-result').textContent,
+    execs: window.__execs.map((x) => /reboot/.test(x.command) ? 'reboot' : /echo UNSTAGED/.test(x.command) ? 'undo' : x.input ? 'staging' : 'check').join(' '), calls: window.__calls })`);
+  check(cancelled.execs === 'check staging undo', `cancelled, on the unit: ${cancelled.execs}`);
+  check(cancelled.detail === 'Cancelled.' && /^Nothing was written to the unit's flash\./.test(cancelled.result), `cancelled, said: ${cancelled.detail} ${cancelled.result}`);
+  check(!cancelled.calls.includes('serial_open') && !cancelled.calls.includes('usb_open'), 'cancelled: the install went on');
 } catch (e) {
   failures.push(e.message);
 } finally {

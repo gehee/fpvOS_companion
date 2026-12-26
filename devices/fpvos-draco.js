@@ -14,12 +14,15 @@
 // the browser (the Sirius reboot packet into the U-Boot download gadget, then
 // the fpvOS RAM recovery over WebHID - the same v2 bootloader the SteadyDigital
 // uses, with the Draco's own fingerprint hashes); once it runs fpvOS or the
-// clean recovery, this profile installs from there.
+// clean recovery, this profile installs from there. The desktop app first tries
+// fpvOS's installer over stock's USB network and SSH, as on the SteadyDigital
+// (stages/p1-ssh-bootstrap.js).
 import { ASCENT_TRANSPORT, ASCENT_PROTOCOL, deviceModeOf } from '../transports/ascent.js';
 import { defineDevice, fpvosVersion } from './common.js';
 import { FPVOS_PREPARE, FPVOS_TRANSFER, FPVOS_INSTALL, FPVOS_REBOOT_VERIFY } from '../stages/fpvos.js';
 import { SEND_LOCATION } from '../stages/location.js';
 import { enterDracoBootloader, prepareDracoRecovery, loadDracoRecovery, DRACO_STOCK_USB, P1_HID_FILTER } from '../stages/p1-bootstrap.js';
+import { loadDracoBootstrap, stageP1Installer, DRACO_SSH_SECRET, DRACO_STOCK_NET_USB } from '../stages/p1-ssh-bootstrap.js';
 import { parseFpvosBundle as parseBundle, bundleForBoard } from './fpvos-bundle.js';
 
 export const parseFpvosBundle = (bytes) => parseBundle(bytes, {
@@ -52,6 +55,8 @@ export const FPVOS_DRACO = defineDevice({
     stockReturn: 'bank',
     // stock stays on the other bank; the recovery install never writes it
     preparation: Object.freeze({ enterBootloader: enterDracoBootloader, loadRecovery: prepareDracoRecovery, loadAssets: loadDracoRecovery,
+      ssh: Object.freeze({ loadAssets: loadDracoBootstrap, stage: stageP1Installer, secret: DRACO_SSH_SECRET, usb: DRACO_STOCK_NET_USB,
+        modules: Object.freeze({ net: 1, ssh: 1 }), passwordLabel: 'Stock\'s root password' }),
       serialFilter: DRACO_STOCK_USB, hidFilter: P1_HID_FILTER, stockVersions: Object.freeze(['2.1.2']),
       stockVersion: '2.1.2',
       ui: Object.freeze({ name: 'HGLRC Draco', title: 'Stock HGLRC Draco GND',

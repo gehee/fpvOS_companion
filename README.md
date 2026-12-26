@@ -136,6 +136,12 @@ kernel/DTB back from the unit's original backups. See
    the `skyzone-steadydigital-flash` build or the Draco's `fpvos-draco` build).
    The page installs it, reboots and checks the running package's SHA-256.
 
+In the desktop app the SteadyDigital (SD10P_V2.0.0B03) and the Draco
+(HGLRC_VRXPro_V2.0.0B07) skip steps 1 and 2: the app sends fpvOS's installer
+over stock's USB network (SSH), and stock restarts into it. Any other stock
+version goes by the steps above. Both have run on hardware: the
+SteadyDigital's on macOS (under a minute), the Draco's on Windows.
+
 The **VR04 HD FPV Goggles and the P1 HD VRX (Standard and Nano)** go the same way. A stock P1 ground unit
 has the P1 Air's Sirius port and the same USB download gadget, and the two
 kinds have different recoveries, so Connect asks one thing: P1 Air, or VR04

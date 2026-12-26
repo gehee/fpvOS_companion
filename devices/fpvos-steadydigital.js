@@ -13,12 +13,14 @@
 // on this service. Connect recognises that port and prepares the unit from the
 // browser (restart into the U-Boot download gadget, then load the fpvOS RAM
 // recovery over WebHID); once it runs fpvOS or the clean recovery, this profile
-// installs from there.
+// installs from there. The desktop app first tries fpvOS's installer over stock's
+// USB network and SSH, as on the P1 (stages/p1-ssh-bootstrap.js).
 import { ASCENT_TRANSPORT, ASCENT_PROTOCOL, deviceModeOf } from '../transports/ascent.js';
 import { defineDevice, fpvosVersion } from './common.js';
 import { FPVOS_PREPARE, FPVOS_TRANSFER, FPVOS_INSTALL, FPVOS_REBOOT_VERIFY } from '../stages/fpvos.js';
 import { SEND_LOCATION } from '../stages/location.js';
 import { enterSteadyDigitalBootloader, prepareSteadyDigitalRecovery, loadSteadyDigitalRecovery, STEADYDIGITAL_STOCK_USB, P1_HID_FILTER } from '../stages/p1-bootstrap.js';
+import { loadSteadyDigitalBootstrap, stageP1Installer, STEADYDIGITAL_SSH_SECRET, STEADYDIGITAL_STOCK_NET_USB } from '../stages/p1-ssh-bootstrap.js';
 import { parseFpvosBundle as parseBundle, bundleForBoard } from './fpvos-bundle.js';
 
 export const parseFpvosBundle = (bytes) => parseBundle(bytes, {
@@ -50,6 +52,8 @@ export const FPVOS_STEADYDIGITAL = defineDevice({
     // and restarts (fpvos-update nand stock)
     stockReturn: 'bank',
     preparation: Object.freeze({ enterBootloader: enterSteadyDigitalBootloader, loadRecovery: prepareSteadyDigitalRecovery, loadAssets: loadSteadyDigitalRecovery,
+      ssh: Object.freeze({ loadAssets: loadSteadyDigitalBootstrap, stage: stageP1Installer, secret: STEADYDIGITAL_SSH_SECRET, usb: STEADYDIGITAL_STOCK_NET_USB,
+        modules: Object.freeze({ net: 1, ssh: 1 }), passwordLabel: 'Stock\'s root password' }),
       serialFilter: STEADYDIGITAL_STOCK_USB, hidFilter: P1_HID_FILTER, stockVersions: Object.freeze(['2.1.2']),
       stockVersion: '2.1.2',
       ui: Object.freeze({ name: 'Skyzone SteadyDigital', title: 'Stock Skyzone SteadyDigital',

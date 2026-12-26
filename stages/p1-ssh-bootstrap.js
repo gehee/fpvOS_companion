@@ -1,12 +1,15 @@
 // A stock BETAFPV P1 in the desktop app (the P1 Air, and the ground units: P1
-// HD VRX, VR04 goggles): the fpvOS installer staged over stock's USB network
+// HD VRX, VR04 goggles), a stock Skyzone SteadyDigital or HGLRC Draco, the same
+// Artosyn system: the fpvOS installer staged over stock's USB network
 // and SSH, then started by stock's own one-shot clean mode, in place of the
 // bootloader's 5-minute recovery upload (about a minute in all). The installer
 // comes up as the recovery does (1d6b:0104, fpvOS updater, "clean RAM mode"),
 // and the install goes on from there unchanged.
 //
-//   1. connect     RNDIS to stock (1d6b:0101), SSH as root to stock's address
-//                  (192.168.3.100; a P1 Air from 2.0.5 on, 192.168.3.99)
+//   1. connect     RNDIS to stock (1d6b:0101; a SteadyDigital 1d6b:0210), SSH
+//                  as root to stock's address (192.168.3.100; a P1 Air from
+//                  2.0.5 on and a Draco, 192.168.3.99; the other one is tried
+//                  too: at the same time by an app with ssh 3, else in turn)
 //   2. check       read only: the board's stock product on a version of the
 //                  manifest's, its start_clean_system.sh as read on it (the
 //                  hook that runs the launcher), the flag file on the command
@@ -26,12 +29,25 @@
 // bank rules (stock kept on the other bank).
 //
 // Every stock release surveyed has the same start_clean_system.sh (sha256
-// dc802e48...): P1 Air 1.0.44, 2.0.5, 2.0.6, 2.1.2 and P1 ground 2.1.4.
+// dc802e48...): P1 Air 1.0.44, 2.0.5, 2.0.6, 2.1.2, P1 ground 2.1.4 and
+// SteadyDigital SD10P_V2.0.0B03.
 // Tested on a P1 HD VRX on stock 2.1.4 (fpvOS 7266654, 2026-12-17; the
 // installer from 4611b3b on reports its version, so the page takes it
 // without ?dev).
 
-// Each board's installer: its pinned manifest, the stock product it is for.
+import { wrongUnitText } from '../transports/ascent.js';
+
+// Stock's USB network, by its USB id: every P1's, and the one the SteadyDigital
+// and the Draco share.
+export const P1_STOCK_NET_USB = Object.freeze({ vendorId: 0x1d6b, productId: 0x0101 });
+export const STEADYDIGITAL_STOCK_NET_USB = Object.freeze({ vendorId: 0x1d6b, productId: 0x0210 });
+export const DRACO_STOCK_NET_USB = STEADYDIGITAL_STOCK_NET_USB;
+
+// Each board's installer: its pinned manifest, the stock product it is for,
+// and where stock is on USB (P1_STOCK_NET_USB unless it says). Units on one USB
+// id say whose stock is whose (`stockIs`, on its version): the other one, chosen
+// by mistake, is named and nothing is sent to it. product null: stock may not
+// name one (HGLRC's V1.0.0B02 does not), its version alone is gone by.
 export const P1_SSH_BOARDS = Object.freeze({
   'p1-gnd': Object.freeze({ name: 'P1 ground', base: new URL('../assets/p1-gnd-updater/bootstrap-v1/', import.meta.url),
     manifestSha256: 'a8a29bb7ae6924acb284429ee70f28044152c73a08456d6be18cc1c985ba53bf', boardId: 1345406788, product: 'P1_GND_COMMON',
@@ -41,8 +57,17 @@ export const P1_SSH_BOARDS = Object.freeze({
     // stock's address on its USB network (/etc/usb_gadget_configfs.sh):
     // 192.168.3.99 from 2.0.5 on, 192.168.3.100 on 1.0.44 (as every ground unit)
     remotes: Object.freeze([[192, 168, 3, 99], [192, 168, 3, 100]]) }),
+  'skyzone-steadydigital': Object.freeze({ name: 'SteadyDigital', base: new URL('../assets/steadydigital-updater/bootstrap-v1/', import.meta.url),
+    manifestSha256: 'a329efc67a3fbdac5599d7e7a861503ec0843ba7c0ef8a64d308247e5ef292b4', boardId: 21316, product: 'A1_GND',
+    usb: STEADYDIGITAL_STOCK_NET_USB, stockIs: /^SD10P_/,
+    // .100 first (its gadget and hotplug scripts); its run.sh sets .99
+    remotes: Object.freeze([[192, 168, 3, 100], [192, 168, 3, 99]]) }),
+  draco: Object.freeze({ name: 'Draco', base: new URL('../assets/fpvos-draco-updater/bootstrap-v1/', import.meta.url),
+    manifestSha256: '92475878fa9ba7be54a5eff46b7aea258c2a75c4346a406f1fa22b3ec6ec83a3', boardId: 1146241871, product: null,
+    usb: DRACO_STOCK_NET_USB, stockIs: /^HGL/,
+    // run.sh's in HGLRC's V1.0.0B02 and V2.0.0B03; .100 is their hotplug script's
+    remotes: Object.freeze([[192, 168, 3, 99], [192, 168, 3, 100]]) }),
 });
-export const P1_STOCK_NET_USB = Object.freeze({ vendorId: 0x1d6b, productId: 0x0101 });
 
 // The stock version the bootloader steps go by, once the check above has read
 // it from the unit ("2.1.2.rel" from sdk_version.json): that release's
@@ -54,7 +79,14 @@ export function loaderStockVersion(prep, read) {
   return known && prep?.stockVersions?.includes(known) ? known : prep?.stockVersion;
 }
 export const P1_SSH_SECRET = 'betafpv-p1-stock-root';   // the app's built-in stock root password (the P1 AIO's)
-const link = (remote, connectTimeoutMs = 10000) => ({ ...P1_STOCK_NET_USB, local: [192, 168, 3, 50], prefix: 24, remote: [...remote], port: 22, connectTimeoutMs });
+// The SteadyDigital's and the Draco's: the same root password as the P1's (the
+// same entry in their stock firmware), under names of their own, since the app
+// sends each secret to one USB id and that unit's addresses only (desktop/src/policy.rs).
+export const STEADYDIGITAL_SSH_SECRET = 'skyzone-steadydigital-stock-root';
+export const DRACO_SSH_SECRET = 'hglrc-draco-stock-root';
+// others: more addresses for the app to try at the same time (ssh 3)
+const linkTo = (usb) => (remote, connectTimeoutMs = 10000, others = []) => ({ ...usb, local: [...remote.slice(0, 3), 50], prefix: 24, remote: [...remote],
+  ...(others.length ? { others: others.map((r) => [...r]) } : {}), port: 22, connectTimeoutMs });
 const dotted = (remote) => remote.join('.');
 const TRIES = 3;
 const te = new TextEncoder();
@@ -95,10 +127,24 @@ export async function loadP1Bootstrap(board, { fetcher = globalThis.fetch, signa
     if (bytes.length !== entry.size || await sha256(bytes) !== entry.sha256) throw new Error(`The ${b.name} installer's ${name}: size/SHA-256 mismatch.`);
     return { bytes, sha256: entry.sha256 };
   };
-  return { manifest, binary: await file(`fpvos-update-${board}`, 2 << 20), launcher: await file('bootstrap.sh', 4096) };
+  // packed (.xz) for a board whose launcher unpacks it in RAM: the SteadyDigital's,
+  // since a unit on stock had 1028 KB free on /usrdata (2026-12-21)
+  const packed = manifest.files?.[`fpvos-update-${board}.xz`] ? '.xz' : '';
+  return { manifest, staged: `fpvos-update${packed}`, binary: await file(`fpvos-update-${board}${packed}`, 2 << 20), launcher: await file('bootstrap.sh', 4096) };
 }
 export const loadP1GndBootstrap = (options) => loadP1Bootstrap('p1-gnd', options);
 export const loadP1AirBootstrap = (options) => loadP1Bootstrap('p1-air', options);
+export const loadSteadyDigitalBootstrap = (options) => loadP1Bootstrap('skyzone-steadydigital', options);
+export const loadDracoBootstrap = (options) => loadP1Bootstrap('draco', options);
+
+// The unit whose stock this version is, when it is not `board`'s but another
+// one's on the same USB id: { is, chosen, onStock } (transports/ascent.js wrongUnitText).
+export function wrongStockOf(board, version) {
+  const own = P1_SSH_BOARDS[board];
+  if (!own?.stockIs || !version || own.stockIs.test(version)) return null;
+  const other = Object.values(P1_SSH_BOARDS).find((b) => b.stockIs?.test(version) && b.usb === own.usb);
+  return other ? { is: other.name, chosen: own.name, onStock: true } : null;
+}
 
 // A ustar archive of [name, mode, bytes], owner root, as stock's busybox tar reads it.
 export function ustar(files) {
@@ -140,14 +186,14 @@ function checkPart({ manifest, binary, launcher }) {
   const room = Math.ceil(binary.bytes.length / 1024) + launcher.bytes.length / 1024 + 64;
   return `export PATH=/sbin:/usr/sbin:/bin:/usr/bin
 D=/usrdata; F=$D/sirius-clean-system-flag; T=$D/.fpvos-stage; staged=
-undo() { rm -rf "$T"; if [ -n "$staged" ]; then rm -f "$D/fpvos-update" "$D/fpvos-bootstrap.sh" "$F"; fi; sync; }
+undo() { rm -rf "$T"; if [ -n "$staged" ]; then rm -f "$D/fpvos-update" "$D/fpvos-update.xz" "$D/fpvos-bootstrap.sh" "$F"; fi; sync; }
 refuse() { echo "REFUSED: $*"; rm -rf "$T"; exit 3; }
 fail() { echo "FAILED: $*"; undo; exit 4; }
 V=$(cat /usr/usrdata/sdk_version.json 2>/dev/null) || refuse "no stock version file (/usr/usrdata/sdk_version.json)"
 field() { f=$(echo "$V" | tr -d '\\n' | sed -n 's/.*"'"$1"'"[^"]*"\\([^" ]*\\)".*/\\1/p'); echo "\${f:--}"; }
 echo "STOCK $(field product_version) $(field software_version) $(field hardware_version)"
-case "$V" in *'"${product}"'*) ;; *) refuse "not this unit's stock firmware (${product})" ;; esac
-hook=
+${product ? `case "$V" in *'"${product}"'*) ;; *) refuse "not this unit's stock firmware (${product})" ;; esac
+` : ''}hook=
 case "$V" in
 ${hookCases}
 esac
@@ -160,7 +206,7 @@ avail=$(df -k "$D" | awk 'NR==2 {print $4}')
 # an earlier try's files still there (a stage cut short, an installer that
 # never ran, or one that ran and stays behind): staging removes them first,
 # so their room counts as free
-old=$(du -sk "$T" "$D/fpvos-update" "$D/fpvos-bootstrap.sh" 2>/dev/null | awk '{s += $1} END {print s + 0}')
+old=$(du -sk "$T" "$D/fpvos-update" "$D/fpvos-update.xz" "$D/fpvos-bootstrap.sh" 2>/dev/null | awk '{s += $1} END {print s + 0}')
 [ -n "$avail" ] && avail=$((avail + old))
 [ -n "$avail" ] && [ "$avail" -ge ${Math.ceil(room)} ] || refuse "not enough room on /usrdata (\${avail:-?} KB free, ${Math.ceil(room)} KB needed)"
 `;
@@ -178,24 +224,30 @@ export function checkCommand(assets) {
 // removed again), FAILED: <why> (staging failed; what it staged is removed),
 // STAGED.
 export function stageCommand(assets) {
-  const { binary, launcher } = assets;
+  const { binary, launcher, staged } = assets;
   return `${checkPart(assets)}echo "CHECKED"
 # leftovers of an earlier try (no flag: never started) go first
-rm -rf "$T" "$D/fpvos-update" "$D/fpvos-bootstrap.sh"
+rm -rf "$T" "$D/fpvos-update" "$D/fpvos-update.xz" "$D/fpvos-bootstrap.sh"
 staged=1
 mkdir "$T" || fail "mkdir"
 tar -x -C "$T" || fail "the files did not arrive whole"
-[ "$(sha256sum "$T/fpvos-update" | cut -d' ' -f1)" = ${binary.sha256} ] || fail "installer SHA-256"
+[ "$(sha256sum "$T/${staged}" | cut -d' ' -f1)" = ${binary.sha256} ] || fail "installer SHA-256"
 [ "$(sha256sum "$T/fpvos-bootstrap.sh" | cut -d' ' -f1)" = ${launcher.sha256} ] || fail "launcher SHA-256"
-mv "$T/fpvos-update" "$D/fpvos-update" && mv "$T/fpvos-bootstrap.sh" "$D/fpvos-bootstrap.sh" || fail "mv"
-chmod 700 "$D/fpvos-update" "$D/fpvos-bootstrap.sh" || fail "chmod"
+mv "$T/${staged}" "$D/${staged}" && mv "$T/fpvos-bootstrap.sh" "$D/fpvos-bootstrap.sh" || fail "mv"
+chmod 700 "$D/${staged}" "$D/fpvos-bootstrap.sh" || fail "chmod"
 sync
-[ "$(sha256sum "$D/fpvos-update" | cut -d' ' -f1)" = ${binary.sha256} ] || fail "installer SHA-256 on /usrdata"
+[ "$(sha256sum "$D/${staged}" | cut -d' ' -f1)" = ${binary.sha256} ] || fail "installer SHA-256 on /usrdata"
 echo 'web:/usrdata/fpvos-bootstrap.sh' > "$F" || fail "the clean flag"
 sync
 rm -rf "$T"
 echo STAGED`;
 }
+
+// Cancelled once staged: the flag first (without it nothing starts at stock's
+// next start), then the files. The check found no flag, so this one is ours.
+export const UNSTAGE_COMMAND = `export PATH=/sbin:/usr/sbin:/bin:/usr/bin
+D=/usrdata; F=$D/sirius-clean-system-flag
+rm -f "$F" && sync && rm -rf "$D/.fpvos-stage" "$D/fpvos-update" "$D/fpvos-update.xz" "$D/fpvos-bootstrap.sh" && sync && [ ! -e "$F" ] && echo UNSTAGED`;
 
 // not reached (nothing sent): tried again; the stock link's own USB errors too
 const notReached = (m) => /^no answer from/.test(m) || /refused the connection$/.test(m) || /timed out/i.test(m) || /^RNDIS bulk/.test(m);
@@ -204,16 +256,18 @@ const notReached = (m) => /^no answer from/.test(m) || /refused the connection$/
 // app: fpvosDesktop; auth: { password } or { secret }, or a list of them, tried
 // in turn (a password with commas is several: stock 1.0.44's root password is
 // not 2.x's). Resolves when the unit
-// was told to restart; throws SshRefused when nothing was written.
+// was told to restart; throws SshRefused when nothing was written. Cancelled
+// (signal): an AbortError, what was staged taken off the unit again; an error
+// with staged: true when that could not be done.
 //   1. the check alone (no input): the stock version, and a refusal at once
 //   2. the staging, the installer on its input (progress as it goes)
 //   onStock({ product, version, hardware, address }): once, as soon as stock
 //   said what it is (before the check's verdict: a refused unit too)
 export async function stageP1Installer({ app, auth, assets, signal, status = () => {}, progress = () => {}, onStock = () => {}, wait = sleep }) {
-  const tar = ustar([['fpvos-update', 0o700, assets.binary.bytes], ['fpvos-bootstrap.sh', 0o700, assets.launcher.bytes]]);
+  const tar = ustar([[assets.staged, 0o700, assets.binary.bytes], ['fpvos-bootstrap.sh', 0o700, assets.launcher.bytes]]);
   const aborted = () => { if (signal?.aborted) throw Object.assign(new Error('Cancelled.'), { name: 'AbortError' }); };
   const loginRefused = (m) => /auth|password|permission denied/i.test(m);
-  let stock = '';
+  let stock = '', stockVersion = '';
   // the logins to try, in order; the one stock takes is used after
   const logins = [auth].flat().filter(Boolean).flatMap((a) => (typeof a.password === 'string'
     ? a.password.split(',').map((p) => p.trim()).filter(Boolean).map((password) => ({ password })) : [a]));
@@ -224,17 +278,21 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
     if (stock) return;
     const [product = '-', version = '-', hardware = '-'] = line.slice(6).trim().split(/\s+/);
     const known = (x) => (x === '-' ? '' : x);
+    stockVersion = known(version);
     stock = [known(product), known(version)].filter(Boolean).join(' ') || '(version unknown)';
     onStock({ product: known(product), version: known(version), hardware: known(hardware), address: dotted(address) });
   };
 
   // 1. the check: nothing written, so any failure here is a refusal. Each of
-  // the board's stock addresses in turn (the one that answers is used after).
-  const remotes = P1_SSH_BOARDS[assets.manifest.board]?.remotes ?? [[192, 168, 3, 100]];
-  const wait1 = remotes.length > 1 ? 5000 : 10000;
+  // the board's stock addresses, all at once where the app can (ssh 3: it says
+  // which answered), in turn otherwise; the one that answers is used after.
+  const board = P1_SSH_BOARDS[assets.manifest.board];
+  const remotes = board?.remotes ?? [[192, 168, 3, 100]], link = linkTo(board?.usb ?? P1_STOCK_NET_USB);
+  const atOnce = (app.modules?.ssh ?? 0) >= 3, rounds = atOnce ? [remotes] : remotes.map((r) => [r]);
+  const wait1 = rounds.length > 1 ? 5000 : 10000;
   let checked = null, last = '', remote = remotes[0];
   for (let i = 1; i <= TRIES && !checked; i++) {
-    for (const r of remotes) {
+    for (const [r, ...others] of rounds) {
       if (checked) break;
       aborted();
       remote = r;
@@ -243,10 +301,11 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
         refused = false;
         const which = logins.length > 1 ? `, password ${login + 1} of ${logins.length}` : '';
         try {
-          status(`Connecting to stock over USB (${dotted(r)}${i > 1 ? `, try ${i} of ${TRIES}` : ''})…`);
-          checked = await app.ssh.exec({ link: link(r, wait1), user: 'root', ...logins[login], command: checkCommand(assets), onEvent: (e) => {
+          status(`Connecting to stock over USB (${[r, ...others].map(dotted).join(' or ')}${i > 1 ? `, try ${i} of ${TRIES}` : ''})…`);
+          checked = await app.ssh.exec({ link: link(r, wait1, others), user: 'root', ...logins[login], command: checkCommand(assets), onEvent: (e) => {
+            if (Array.isArray(e.remote)) remote = e.remote;
             if ('hostKey' in e) status(`Checking stock…${which ? ` (${which.slice(2)})` : ''}`);
-            else if ('line' in e && /^STOCK /.test(e.line)) { stockSaid(e.line, r); status(`Checking stock ${stock}…`); }
+            else if ('line' in e && /^STOCK /.test(e.line)) { stockSaid(e.line, remote); status(`Checking stock ${stock}…`); }
           } });
         } catch (e) {
           last = String(e?.message ?? e);
@@ -261,6 +320,7 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
         }
       }
     }
+    if (!checked) aborted();
     if (!checked && i < TRIES) await wait(3000);
   }
   if (!checked) throw new SshRefused(`stock did not answer SSH at ${remotes.map(dotted).join(' or ')} (${last})`);
@@ -268,6 +328,10 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
   const stockLine = said.find((l) => /^STOCK /.test(l));
   if (stockLine) stockSaid(stockLine, remote);
   const verdict = said.at(-1) ?? '';
+  // another unit's stock: nothing was written, and its own install is the way
+  // (never this one's bootloader steps)
+  const wrong = wrongStockOf(assets.manifest.board, stockVersion);
+  if (wrong) throw Object.assign(new Error(wrongUnitText(wrong)), { wrongUnit: wrong });
   if (/^REFUSED: /.test(verdict)) throw new SshRefused(`stock ${stock || '(version unknown)'}: ${verdict.slice('REFUSED: '.length)}`);
   if (checked.exitStatus !== 0 || verdict !== 'CHECKED') throw new SshRefused(`stock ${stock}: the check did not finish (exit status ${checked.exitStatus})`);
 
@@ -301,6 +365,23 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
     // staging failed after the check: what it staged was removed, flag included
     throw new SshRefused(`staging failed and was undone (${/^FAILED: /.test(end) ? end.slice(8) : `exit status ${result.exitStatus}`})`);
   }
+  // cancelled during the upload: taken back before anything restarts
+  if (signal?.aborted) {
+    status('Cancelled: taking the installer off the unit again…');
+    let left = '';
+    for (let i = 1; i <= TRIES; i++) {
+      try {
+        const undone = await app.ssh.exec({ link: link(remote), user: 'root', ...logins[login], command: UNSTAGE_COMMAND });
+        if (undone.exitStatus === 0 && /^UNSTAGED$/m.test(String(undone.text ?? ''))) aborted();
+        left = `exit status ${undone.exitStatus}`;
+      } catch (e) {
+        if (e.name === 'AbortError') throw e;
+        left = String(e?.message ?? e);
+      }
+      if (i < TRIES) await wait(2000);
+    }
+    throw Object.assign(new Error(`Cancelled, but the installer could not be taken off the unit again (${left}).`), { staged: true });
+  }
   // A reboot run in the foreground: dropbear drops the session as the unit
   // goes down, or it hangs; either way the unit restarts. Not so a command
   // that never reached stock (the link gone since the staging): asked again,
@@ -313,7 +394,11 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
       app.ssh.exec({ link: link(remote), user: 'root', ...logins[login], command: 'sync; /sbin/reboot' }).then(() => '', (e) => String(e?.message ?? e)),
       wait(15000).then(() => ''),
     ]);
-    if (!notReached(ran)) return;
+    if (!notReached(ran)) {
+      // cancelled while it restarted: the installer comes up and waits, and the install is not sent
+      if (signal?.aborted) throw Object.assign(new Error('Cancelled.'), { name: 'AbortError', staged: true });
+      return;
+    }
     why = ran;
     await wait(2000);
   }
