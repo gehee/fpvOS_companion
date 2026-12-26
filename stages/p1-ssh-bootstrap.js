@@ -243,6 +243,12 @@ rm -rf "$T"
 echo STAGED`;
 }
 
+// Cancelled once staged: the flag first (without it nothing starts at stock's
+// next start), then the files. The check found no flag, so this one is ours.
+export const UNSTAGE_COMMAND = `export PATH=/sbin:/usr/sbin:/bin:/usr/bin
+D=/usrdata; F=$D/sirius-clean-system-flag
+rm -f "$F" && sync && rm -rf "$D/.fpvos-stage" "$D/fpvos-update" "$D/fpvos-update.xz" "$D/fpvos-bootstrap.sh" && sync && [ ! -e "$F" ] && echo UNSTAGED`;
+
 // not reached (nothing sent): tried again; the stock link's own USB errors too
 const notReached = (m) => /^no answer from/.test(m) || /refused the connection$/.test(m) || /timed out/i.test(m) || /^RNDIS bulk/.test(m);
 
@@ -250,7 +256,9 @@ const notReached = (m) => /^no answer from/.test(m) || /refused the connection$/
 // app: fpvosDesktop; auth: { password } or { secret }, or a list of them, tried
 // in turn (a password with commas is several: stock 1.0.44's root password is
 // not 2.x's). Resolves when the unit
-// was told to restart; throws SshRefused when nothing was written.
+// was told to restart; throws SshRefused when nothing was written. Cancelled
+// (signal): an AbortError, what was staged taken off the unit again; an error
+// with staged: true when that could not be done.
 //   1. the check alone (no input): the stock version, and a refusal at once
 //   2. the staging, the installer on its input (progress as it goes)
 //   onStock({ product, version, hardware, address }): once, as soon as stock
@@ -356,6 +364,23 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
     // staging failed after the check: what it staged was removed, flag included
     throw new SshRefused(`staging failed and was undone (${/^FAILED: /.test(end) ? end.slice(8) : `exit status ${result.exitStatus}`})`);
   }
+  // cancelled during the upload: taken back before anything restarts
+  if (signal?.aborted) {
+    status('Cancelled: taking the installer off the unit again…');
+    let left = '';
+    for (let i = 1; i <= TRIES; i++) {
+      try {
+        const undone = await app.ssh.exec({ link: link(remote), user: 'root', ...logins[login], command: UNSTAGE_COMMAND });
+        if (undone.exitStatus === 0 && /^UNSTAGED$/m.test(String(undone.text ?? ''))) aborted();
+        left = `exit status ${undone.exitStatus}`;
+      } catch (e) {
+        if (e.name === 'AbortError') throw e;
+        left = String(e?.message ?? e);
+      }
+      if (i < TRIES) await wait(2000);
+    }
+    throw Object.assign(new Error(`Cancelled, but the installer could not be taken off the unit again (${left}).`), { staged: true });
+  }
   // A reboot run in the foreground: dropbear drops the session as the unit
   // goes down, or it hangs; either way the unit restarts. Not so a command
   // that never reached stock (the link gone since the staging): asked again,
@@ -368,7 +393,11 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
       app.ssh.exec({ link: link(remote), user: 'root', ...logins[login], command: 'sync; /sbin/reboot' }).then(() => '', (e) => String(e?.message ?? e)),
       wait(15000).then(() => ''),
     ]);
-    if (!notReached(ran)) return;
+    if (!notReached(ran)) {
+      // cancelled while it restarted: the installer comes up and waits, and the install is not sent
+      if (signal?.aborted) throw Object.assign(new Error('Cancelled.'), { name: 'AbortError', staged: true });
+      return;
+    }
     why = ran;
     await wait(2000);
   }

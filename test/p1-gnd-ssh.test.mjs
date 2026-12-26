@@ -5,9 +5,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { tarEntries } from '../archive.js';
-import { loadP1GndBootstrap, stageCommand, stageP1Installer as stageP1GndInstaller, ustar, SshRefused, P1_SSH_SECRET as P1_GND_SSH_SECRET } from '../stages/p1-ssh-bootstrap.js';
+import { loadP1GndBootstrap, stageCommand, stageP1Installer as stageP1GndInstaller, ustar, SshRefused, UNSTAGE_COMMAND, P1_SSH_SECRET as P1_GND_SSH_SECRET } from '../stages/p1-ssh-bootstrap.js';
 import { FPVOS_P1_GND } from '../devices/fpvos-p1-gnd.js';
 import { p1RootIssues } from '../devices/p1-root.js';
 
@@ -192,4 +195,43 @@ test('several passwords, comma-separated: each in turn at the same address; the 
   const none = fakeApp([refused, refused]);
   await assert.rejects(run(none, { password: 'a,b' }), (e) => e instanceof SshRefused && /each of the 2 passwords/.test(e.message));
   assert.equal(none.calls.length, 2);
+});
+
+test('cancelled: nothing restarts, and what was staged is taken off the unit again', async () => {
+  const assets = await loadP1GndBootstrap({ fetcher });
+  // cancelled while the command of that kind runs; undo: how the clean-up ends
+  const run = async (when, undo = async () => ({ exitStatus: 0, text: 'UNSTAGED\n' })) => {
+    const stop = new AbortController(), ran = [];
+    const app = { ssh: { exec: async (req) => {
+      const kind = req.command === UNSTAGE_COMMAND ? 'undo' : /reboot/.test(req.command) ? 'reboot' : req.input ? 'staging' : 'check';
+      ran.push(kind);
+      if (kind === when) stop.abort();
+      if (kind === 'undo') return undo();
+      return { exitStatus: 0, text: `STOCK P1_GND_COMMON 2.1.4.rel -\nCHECKED\n${req.input ? 'STAGED\n' : ''}` };
+    } } };
+    const error = await stageP1GndInstaller({ app, auth: { password: 'x' }, assets, signal: stop.signal, wait: async () => {} }).then(() => null, (e) => e);
+    return { ran: ran.join(' '), error };
+  };
+  let r = await run('check');
+  assert.deepEqual([r.ran, r.error.name, r.error.staged], ['check', 'AbortError', undefined]);
+  r = await run('staging');
+  assert.deepEqual([r.ran, r.error.name, r.error.staged], ['check staging undo', 'AbortError', undefined]);
+  // not undone: said, since the installer starts at stock's next start
+  r = await run('staging', async () => { throw new Error('no answer from 192.168.3.100:22'); });
+  assert.equal(r.ran, 'check staging undo undo undo');
+  assert.ok(r.error.name !== 'AbortError' && r.error.staged && /could not be taken off the unit/.test(r.error.message), r.error.message);
+  // too late to stop the restart: the install is still not sent
+  r = await run('reboot');
+  assert.deepEqual([r.ran, r.error.name, r.error.staged], ['check staging reboot', 'AbortError', true]);
+});
+
+test('the clean-up, run by a real shell: the flag and every staged file go, the rest of /usrdata stays', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'unstage-'));
+  for (const f of ['sirius-clean-system-flag', 'fpvos-update', 'fpvos-update.xz', 'fpvos-bootstrap.sh', 'stock.json']) await fs.writeFile(path.join(dir, f), 'x');
+  await fs.mkdir(path.join(dir, '.fpvos-stage'));
+  assert.ok(UNSTAGE_COMMAND.includes('D=/usrdata;'));
+  const out = execFileSync('/bin/sh', ['-c', UNSTAGE_COMMAND.replace('D=/usrdata;', `D='${dir}';`)], { encoding: 'utf8' });
+  assert.equal(out, 'UNSTAGED\n');
+  assert.deepEqual(await fs.readdir(dir), ['stock.json']);
+  await fs.rm(dir, { recursive: true });
 });
