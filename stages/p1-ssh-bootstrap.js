@@ -320,6 +320,7 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
         }
       }
     }
+    if (!checked) aborted();
     if (!checked && i < TRIES) await wait(3000);
   }
   if (!checked) throw new SshRefused(`stock did not answer SSH at ${remotes.map(dotted).join(' or ')} (${last})`);

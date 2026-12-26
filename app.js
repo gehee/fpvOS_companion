@@ -1009,18 +1009,23 @@ async function sshInstaller(ssh, { ui, password, signal, begin, done, stockRead 
     if (!ready?.present) return instead(`stock's USB network (${id}) is not on USB`);
     if (ready.installed) log(`${ui.name}: WinUSB is bound to stock's USB network`);
   }
+  // Cancel is said at once: a command under way on the unit (a connection
+  // tried, the upload) ends by itself first, seconds later
+  const cancelling = () => setStep('ssh', { detail: 'Cancelling…', frac: null });
+  signal.addEventListener('abort', cancelling, { once: true });
   try {
-    await ssh.stage({ app, auth, assets, signal, status: (text) => { setStep('ssh', { detail: text, frac: null }); log(text, 'debug'); },
-      progress: (frac) => setStep('ssh', { frac }),
+    await ssh.stage({ app, auth, assets, signal, status: (text) => { if (!signal.aborted || /^Cancel/.test(text)) setStep('ssh', { detail: text, frac: null }); log(text, 'debug'); },
+      progress: (frac) => { if (!signal.aborted) setStep('ssh', { frac }); },
       onStock: ({ product, version, hardware, address }) => {
         stockRead?.(version);
         log(`${ui.name}: stock firmware ${[product, version].filter(Boolean).join(' ') || '(version unknown)'}`
           + `${hardware ? ` (hardware ${hardware})` : ''}, read from the unit at ${address}`);
       } });
   } catch (e) {
+    if (signal.aborted && e instanceof SshRefused) throw Object.assign(new Error('Cancelled.'), { name: 'AbortError' });
     if (e instanceof SshRefused) return instead(e.message);
     throw e;
-  }
+  } finally { signal.removeEventListener('abort', cancelling); }
   done('ssh', 'Sent; stock restarts into it');
   log(`${ui.name}: fpvOS installer ${assets.manifest.source_commit.slice(0, 7)} staged over USB network; restarting into stock's clean mode`);
   return true;
