@@ -202,8 +202,9 @@ function fakeSession(image, opts = {}) {
     ? opts.after ?? { ...unitInfo, firmware: opts.wrongHash ? '0'.repeat(64) : image.parsed.sha256 }
     : { ...unitInfo, maxChunk: 128, ...opts.cleanInfo },
     link: { closed: Promise.resolve(), close: async () => {}, reopen: async () => {} },
-    async request(cmd, payload) {
+    async request(cmd, payload, options) {
       calls.push(cmd);
+      if (cmd === CMD.FILE_DATA) (session.retries ??= []).push(options?.retry ?? 0);
       if (cmd === CMD.REMOTE_UPGRADE) received = 0;
       if (cmd === CMD.FILE_END && opts.lostEnd) throw new TimeoutError();
       const p = Buffer.alloc(cmd === CMD.FILE_END || cmd === CMD.FILE_DATA ? 80 : cmd === CMD.UPGRADE_STATUS ? 72 : 68);
@@ -224,6 +225,7 @@ function fakeSession(image, opts = {}) {
         if (stalled) {
           const step = opts.stall.then[dataN - opts.stall.at];
           if (step === 'timeout') throw new TimeoutError('The unit did not answer FILE_DATA.');
+          if (step === 'refused') { p.writeInt32LE(-1, 12); p.write('write failed', 16); return { crcOk: true, payload: p }; }
           if (step === 'crc') {
             p.writeUInt32LE(payload?.length ?? 0, 0); p.writeUInt32LE(received, 4); p.writeUInt32LE(image.bytes.length, 8);
             p.writeInt32LE(-1, 12); p.write('CRC mismatch', 16);
@@ -502,4 +504,38 @@ test('a receiver that stops answering mid-bundle is reset and the bundle restart
   assert.equal(session.calls.filter((c) => c === CMD.REMOTE_UPGRADE).length, 2);
   assert.equal(session.calls.filter((c) => c === CMD.FILE_START).length, 2);
   assert.equal(session.calls.filter((c) => c === CMD.FILE_END).length, 1);
+});
+
+test('a unit that refuses a chunk is not a stall: its reason is shown at once, nothing sent again', async () => {
+  const image = await prepareFirmware(new File([bundle()], 'fpvos.fwu'));
+  const session = fakeSession(image, { stall: { at: 3, then: ['refused'] } });
+  await assert.rejects(flashFirmware(session, FPVOS_AR9311, image, { info }), /write failed/);
+  assert.equal(session.calls.filter((c) => c === CMD.FILE_DATA).length, 3);
+  assert.equal(session.calls.filter((c) => c === CMD.REMOTE_UPGRADE).length, 1);
+});
+
+test('healed stalls do not use up the restarts, and a resend says it is one', async () => {
+  const image = await prepareFirmware(new File([bundle()], 'fpvos.fwu'));
+  const session = fakeSession(image, { stall: { at: 1, then: ['crc'] } }), request = session.request;
+  let sends = 0;   // every odd send of the first eight is damaged: four stalls, each healed by its resend
+  session.request = async (cmd, payload, options) => {
+    if (cmd === CMD.FILE_DATA && ++sends > 1 && sends <= 8 && sends % 2) throw new TimeoutError('The unit did not answer FILE_DATA.');
+    return request(cmd, payload, options);
+  };
+  assert.equal((await flashFirmware(session, FPVOS_AR9311, image, { info })).firmware, image.parsed.sha256);
+  assert.equal(session.calls.filter((c) => c === CMD.FILE_START).length, 1);
+  assert.equal(session.retries.filter((r) => r === 1).length, 4);
+});
+
+test('a cancel during a stall sends nothing more', async () => {
+  const image = await prepareFirmware(new File([bundle()], 'fpvos.fwu'));
+  const session = fakeSession(image, { stall: { at: 3, then: ['timeout'] } }), controller = new AbortController();
+  const request = session.request;
+  session.request = (cmd, ...rest) => {
+    const r = request(cmd, ...rest);
+    if (session.calls.filter((c) => c === CMD.FILE_DATA).length === 3) controller.abort();
+    return r;
+  };
+  await assert.rejects(flashFirmware(session, FPVOS_AR9311, image, { info, signal: controller.signal }), /Cancelled/);
+  assert.equal(session.calls.filter((c) => c === CMD.FILE_DATA).length, 3);
 });

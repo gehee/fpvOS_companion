@@ -63,16 +63,24 @@ export async function FPVOS_PREPARE(ctx) {
 // bundle restarts from its start.
 const STALL_FEEDS = 2;
 const STALL_RESTARTS = 2;
+// Under the 30 s after which the unit's stuck read gives up and its receiver
+// restarts, losing the upload: a resend has to come before that.
+const CHUNK_ANSWER_MS = 15000;
 
 function isStallFailure(e) {
-  return e instanceof TimeoutError || /rejected or miscounted chunk/.test(e?.message || '');
+  // a refusal with another reason ("write failed") is the unit's answer, not a stall
+  return e instanceof TimeoutError || e?.ack?.detail === 'CRC mismatch';
 }
 
 async function resumeStalledChunk(ctx, off) {
   const part = ctx.image.bytes.subarray(off, Math.min(off + ctx.runtime.chunkSize, ctx.image.bytes.length));
   for (let feed = 0; feed < STALL_FEEDS; feed++) {
+    ctx.checkCancelled();
     try {
-      const f = await ctx.session.request(CMD.FILE_DATA, part, { timeoutMs: 20000, retryMs: 0 });
+      // retry 1: a chunk already written, its reply lost, is acknowledged and not
+      // appended again. also: the stuck read answers under the first send's seq.
+      const f = await ctx.session.request(CMD.FILE_DATA, part, { timeoutMs: CHUNK_ANSWER_MS, retryMs: 0, retry: 1,
+        also: (r) => r.cmd === CMD.FILE_DATA });
       const ack = parseFileAck(f.payload);
       if (f.crcOk && ack.status === 0 && ack.detail === 'OK' && ack.length === part.length
         && ack.cursize === off + part.length && ack.totalsize === ctx.image.bytes.length) return off + part.length;
@@ -97,15 +105,17 @@ export async function FPVOS_TRANSFER(ctx) {
   for (let restarts = 0; ; ) {
     try {
       await sendFileChunks(ctx.session, { bytes: ctx.image.bytes, chunkSize: ctx.runtime.chunkSize,
-        fromOffset: off, timeoutMs: ctx.profile.transport.timeouts.data, signal: ctx.signal, strictCrc: true,
+        fromOffset: off, timeoutMs: Math.min(CHUNK_ANSWER_MS, ctx.profile.transport.timeouts.data), signal: ctx.signal, strictCrc: true,
         onChunk: ({ sent }) => { off = sent; ctx.step('upload', 0.08 + 0.72 * sent / ctx.image.bytes.length, 'Sending fpvOS bundle'); } });
       break;
     } catch (e) {
-      if (e instanceof LinkLostError || !isStallFailure(e) || restarts >= STALL_RESTARTS) throw e;
-      restarts++;
+      if (e instanceof LinkLostError || !isStallFailure(e)) throw e;
       ctx.report.log(`The unit stalled mid-bundle at byte ${off} (${e.message}); resending the chunk.`, 'warn');
       const resumed = await resumeStalledChunk(ctx, off);
       if (resumed != null) { off = resumed; continue; }
+      ctx.checkCancelled();
+      // only restarts are counted: a healed chunk is progress
+      if (restarts++ >= STALL_RESTARTS) throw e;
       ctx.report.log('The receiver stopped answering the resend; restarting the bundle transfer.', 'warn');
       await control(ctx, CMD.REMOTE_UPGRADE);
       ctx.checkCancelled();

@@ -385,9 +385,10 @@ export class Session {
   }
 
   // retryMs 0 = send once and wait the whole timeout. also(frame): a reply
-  // to another seq that answers this request too.
+  // to another seq that answers this request too. retry: the count the first
+  // send carries, for a request that repeats an earlier one.
   async request(cmd, payload = EMPTY, { expect = cmd, timeoutMs = this.settings.timeouts.request,
-    retryMs = this.settings.timeouts.retry, also = null } = {}) {
+    retryMs = this.settings.timeouts.retry, also = null, retry = 0 } = {}) {
     const seqs = new Set();
     const waiter = this.#waiter((f) => (seqs.has(f.seq) || also?.(f)) && (f.cmd === expect || f.cmd === CMD.UNKNOWN));
     const deadline = Date.now() + timeoutMs;
@@ -402,7 +403,7 @@ export class Session {
         }
         if (attempt > 0) this.log(`no reply to ${cmdName(cmd)}, sending it again (${attempt})`, 'warn');
         try {
-          await this.link.write(encodeFrame({ cmd, seq, retry: attempt, payload }));
+          await this.link.write(encodeFrame({ cmd, seq, retry: retry + attempt, payload }));
         } catch (e) {
           throw new LinkLostError(`Writing to the unit failed: ${e.message}`);
         }
@@ -494,7 +495,8 @@ export async function sendFileChunks(session, { bytes, chunkSize, timeoutMs, sig
   for (let off = fromOffset; off < bytes.length; off += chunkSize) {
     if (signal?.aborted) throw new Error('Cancelled.');
     const part = bytes.subarray(off, Math.min(off + chunkSize, bytes.length));
-    // Never resent: the receiving updater appends each data chunk.
+    // Never resent here: a stock updater appends each data chunk. fpvOS's knows
+    // a repeated one, and stages/fpvos.js resends to it.
     const f = await session.request(CMD.FILE_DATA, part, { timeoutMs, retryMs: 0 });
     const ack = parseFileAck(f.payload), sent = off + part.length;
     // Some air updaters leave Length at zero. Their cumulative and total
@@ -502,8 +504,8 @@ export async function sendFileChunks(session, { bytes, chunkSize, timeoutMs, sig
     const lengthOk = ack.length === part.length || allowZeroLength && ack.length === 0;
     if (strictCrc && !f.crcOk || ack.status !== 0 || ack.detail !== 'OK' || !lengthOk
       || ack.cursize !== sent || ack.totalsize !== bytes.length) {
-      throw new Error(`The unit rejected or miscounted chunk ${off / chunkSize + 1}: status ${ack.status} ${ack.detail || '(no detail)'} `
-        + `(length ${ack.length}, expected ${part.length}${allowZeroLength ? ' or 0' : ''}; received ${ack.cursize}/${ack.totalsize}, expected ${sent}/${bytes.length}${strictCrc && !f.crcOk ? '; bad reply CRC' : ''}).`);
+      throw Object.assign(new Error(`The unit rejected or miscounted chunk ${off / chunkSize + 1}: status ${ack.status} ${ack.detail || '(no detail)'} `
+        + `(length ${ack.length}, expected ${part.length}${allowZeroLength ? ' or 0' : ''}; received ${ack.cursize}/${ack.totalsize}, expected ${sent}/${bytes.length}${strictCrc && !f.crcOk ? '; bad reply CRC' : ''}).`), { ack });
     }
     onChunk({ index: off / chunkSize + 1, sent, ack });
   }
