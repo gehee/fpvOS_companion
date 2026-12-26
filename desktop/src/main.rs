@@ -21,6 +21,9 @@
 //!                                /preview/ page, or a checkout served on
 //!                                localhost: that one address then gets the
 //!                                commands too); also FPVOS_COMPANION_URL
+//!   fpvos-companion-next         the same program under that name is the
+//!                                "fpvOS Companion Next" app: it starts on
+//!                                /next/ (src/variant.rs)
 //!   fpvos-companion --gist ID[/REV]   the page on a gist's test catalog
 //!   fpvos-companion://gist/ID[/REV]   the same from a link, once asked
 //!                                (src/gist.rs); a second start hands its
@@ -43,6 +46,7 @@ mod policy;
 mod scramble;
 mod serial;
 mod usb;
+mod variant;
 
 use serde_json::json;
 use std::borrow::Cow;
@@ -55,6 +59,8 @@ use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 const LIVE_PAGE: &str = "https://gehee.github.io/fpvOS_companion/";
+/// The `next` branch's page (pages.yml).
+const NEXT_PAGE: &str = "https://gehee.github.io/fpvOS_companion/next/";
 
 /// The module API's versions. A module's version goes up when the page can
 /// do something with it that an older app cannot; the page's recipes say
@@ -423,10 +429,11 @@ fn page_url(args: &[String]) -> (Url, Option<String>) {
         .position(|a| a == "--page")
         .and_then(|i| args.get(i + 1).cloned())
         .or_else(|| std::env::var("FPVOS_COMPANION_URL").ok());
-    start_page(given.as_deref())
+    start_page(given.as_deref(), variant::current().page)
 }
 
-fn start_page(given: Option<&str>) -> (Url, Option<String>) {
+/// `home`: this app's own page, the live one or /next/ (variant.rs).
+fn start_page(given: Option<&str>, home: &str) -> (Url, Option<String>) {
     match given.map(Url::parse) {
         Some(Ok(u)) if local_origin(&u).is_some() => {
             let origin = local_origin(&u);
@@ -434,10 +441,10 @@ fn start_page(given: Option<&str>) -> (Url, Option<String>) {
         }
         Some(Ok(u)) if is_page(&u, None) && u.scheme() == "https" => (u, None),
         Some(_) => {
-            eprintln!("--page: only the Companion's site or localhost; using {LIVE_PAGE}");
-            (Url::parse(LIVE_PAGE).unwrap(), None)
+            eprintln!("--page: only the Companion's site or localhost; using {home}");
+            (Url::parse(home).unwrap(), None)
         }
-        None => (Url::parse(LIVE_PAGE).unwrap(), None),
+        None => (Url::parse(home).unwrap(), None),
     }
 }
 
@@ -473,7 +480,7 @@ fn open_link(app: &AppHandle, page: &Url, link: &str) {
             "Use test catalog {}{pinned}?\n\nIts images are not fpvOS releases: install them only if you know where the link came from.",
             g.id
         ))
-        .title("fpvOS Companion")
+        .title(variant::current().name)
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom("Use it".into(), "Cancel".into()))
         .show(move |yes| {
@@ -503,7 +510,9 @@ fn main() {
     let page = gist_arg.as_ref().map_or_else(|| start.clone(), |g| gist::page_with(&start, g));
     let page_for_links = start.clone();
     // once: it embeds the app's Info.plist, which a second copy would define again
-    let context = tauri::generate_context!();
+    let mut context = tauri::generate_context!();
+    // Which of the two apps this is: its own page storage and single instance.
+    variant::current().apply(context.config_mut());
 
     // One app at a time: it owns the USB devices. A second start (a link, or
     // --gist) goes to the app already open.
@@ -570,7 +579,7 @@ fn main() {
                 app.add_capability(dev_capability(origin))?;
             }
             let _window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(page.clone()))
-                .title("fpvOS Companion")
+                .title(variant::current().name)
                 .inner_size(900.0, 860.0)
                 .min_inner_size(420.0, 500.0)
                 .background_color(tauri::window::Color(6, 32, 47, 255))
@@ -600,8 +609,10 @@ fn main() {
             // the installer (setup.exe, the .deb); the zip and the AppImage
             // register it here, for this copy of the app, on every start.
             #[cfg(any(windows, target_os = "linux"))]
-            if let Err(e) = app.deep_link().register_all() {
-                eprintln!("link scheme not registered: {e}");
+            if variant::current().links {
+                if let Err(e) = app.deep_link().register_all() {
+                    eprintln!("link scheme not registered: {e}");
+                }
             }
             // macOS: what later starts hand over (handover.rs)
             #[cfg(target_os = "macos")]
@@ -743,7 +754,7 @@ mod acl_tests {
     // --page on a checkout: that origin, and no other port.
     #[test]
     fn a_checkout_the_app_was_started_on_reaches_them_alone() {
-        let (page, dev) = super::start_page(Some("http://127.0.0.1:8781/?device=fpvos#flasher"));
+        let (page, dev) = super::start_page(Some("http://127.0.0.1:8781/?device=fpvos#flasher"), super::LIVE_PAGE);
         assert_eq!(page.as_str(), "http://127.0.0.1:8781/?device=fpvos#flasher");
         assert_eq!(dev.as_deref(), Some("http://127.0.0.1:8781"));
         let cap: serde_json::Value = serde_json::from_str(&super::dev_capability(dev.as_deref().unwrap())).unwrap();
@@ -780,11 +791,15 @@ mod acl_tests {
         assert!(!page("https://gehee.github.io/another/", Some("http://127.0.0.1:8781")));
         assert!(!page("https://example.com/", Some("http://127.0.0.1:8781")));
         // what --page takes
-        assert_eq!(super::start_page(None), (Url::parse(super::LIVE_PAGE).unwrap(), None));
-        assert_eq!(super::start_page(Some("https://example.com/")), (Url::parse(super::LIVE_PAGE).unwrap(), None));
-        assert_eq!(super::start_page(Some("http://192.168.1.10:8781/")), (Url::parse(super::LIVE_PAGE).unwrap(), None));
-        assert_eq!(super::start_page(Some("https://gehee.github.io/fpvOS_companion/preview/")).1, None);
-        assert_eq!(super::start_page(Some("http://localhost:8781/")).1.as_deref(), Some("http://localhost:8781"));
+        assert_eq!(super::start_page(None, super::LIVE_PAGE), (Url::parse(super::LIVE_PAGE).unwrap(), None));
+        assert_eq!(super::start_page(Some("https://example.com/"), super::LIVE_PAGE), (Url::parse(super::LIVE_PAGE).unwrap(), None));
+        assert_eq!(super::start_page(Some("http://192.168.1.10:8781/"), super::LIVE_PAGE), (Url::parse(super::LIVE_PAGE).unwrap(), None));
+        assert_eq!(super::start_page(Some("https://gehee.github.io/fpvOS_companion/preview/"), super::LIVE_PAGE).1, None);
+        assert_eq!(super::start_page(Some("http://localhost:8781/"), super::LIVE_PAGE).1.as_deref(), Some("http://localhost:8781"));
+        // the Next app's own page, which the window may show
+        assert!(page(super::NEXT_PAGE, None));
+        assert_eq!(super::start_page(None, super::NEXT_PAGE), (Url::parse(super::NEXT_PAGE).unwrap(), None));
+        assert_eq!(super::start_page(Some("https://example.com/"), super::NEXT_PAGE), (Url::parse(super::NEXT_PAGE).unwrap(), None));
     }
 
     #[test]

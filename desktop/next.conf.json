@@ -1,0 +1,19 @@
+{
+  "productName": "fpvOS Companion Next",
+  "mainBinaryName": "fpvos-companion-next",
+  "identifier": "io.github.gehee.fpvos-companion-next",
+  "plugins": {
+    "deep-link": null
+  },
+  "bundle": {
+    "shortDescription": "fpvOS Companion on the next version's page",
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/lib/udev/rules.d/60-fpvos-companion.rules": null,
+          "/usr/lib/udev/rules.d/60-fpvos-companion-next.rules": "linux/60-fpvos-companion.rules"
+        }
+      }
+    }
+  }
+}

@@ -52,6 +52,7 @@ and, on Windows, `win` (SetupAPI's device list and the libwdi helper, built by
 ## Layout
 
 - `src/main.rs`: the window, the page it may show, the module commands, `FPVOS_DESKTOP`
+- `src/variant.rs`: which app this is, by the executable's name: fpvOS Companion, or fpvOS Companion Next on `/next/`
 - `src/page_save.rs`: Windows: the webview's own "Save as" off (Ctrl+S, and the item in its right-click menu), which saves the web page, not what the page's Save buttons save
 - `src/policy.rs`: the allowed USB ids (serial ports too), the link addresses, the secrets and where each may be sent
 - `src/scramble.rs`: the stock passwords are not plain text in the executable (`tools/no-plain-passwords.sh` checks a build)
@@ -131,6 +132,19 @@ Bundles (`.app`/`.dmg`, NSIS, AppImage/deb) need the Tauri CLI,
 ```bash
 cargo tauri build
 ```
+
+### fpvOS Companion Next
+
+The same program on the `next` branch's page (`/next/`), for testers. It
+installs beside the other app, with its own page storage; `fpvos-companion://`
+links stay the other's. The executable's name says which app it is, so it is
+packaged from the build just made, with nothing compiled again:
+
+```bash
+tools/bundle-next.sh app     # after cargo tauri build; nsis on Windows, appimage,deb on Linux
+```
+
+Both use the same USB devices: only one at a time can hold a unit.
 
 GitHub Actions builds both (`.github/workflows/desktop.yml`: run by hand for
 artifacts, or a `desktop-v<version>` tag for a release): the macOS `.app`

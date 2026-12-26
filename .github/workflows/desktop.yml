@@ -17,6 +17,9 @@ name: desktop
 #                             in the release beside it)
 #   fpvOS-Companion-linux-amd64.deb   Linux, with the udev rules installed
 #   60-fpvos-companion.rules  the udev rules, for the AppImage
+# and "fpvOS Companion Next", the app on the next branch's page (/next/), as
+# fpvOS-Companion-Next-* with the same endings: each job's last build step
+# packages the program it has just compiled a second time (desktop/tools/bundle-next.sh).
 #
 # Run it by pushing a tag like `desktop-v0.2.0` (a release of this repository),
 # or by hand (workflow_dispatch: the files as the run's artifacts only, no
@@ -64,18 +67,26 @@ jobs:
         run: cargo tauri build --bundles app -- --locked
         env:
           FPVOS_BETAFPV_STOCK_PASSWORDS: ${{ secrets.FPVOS_BETAFPV_STOCK_PASSWORDS }}
+      - name: Package fpvOS Companion Next.app (nothing compiled again)
+        run: desktop/tools/bundle-next.sh app
       - name: Ad-hoc sign and zip
         run: |
           set -eux
-          APP="desktop/target/release/bundle/macos/fpvOS Companion.app"
-          cp LICENSE "$APP/Contents/Resources/LICENSE.txt"
-          codesign --force --deep --sign - "$APP"
-          codesign --verify --strict "$APP"
-          ditto -c -k --keepParent "$APP" fpvOS-Companion-macOS.zip
+          pack() {   # app name, zip
+            APP="desktop/target/release/bundle/macos/$1.app"
+            cp LICENSE "$APP/Contents/Resources/LICENSE.txt"
+            codesign --force --deep --sign - "$APP"
+            codesign --verify --strict "$APP"
+            ditto -c -k --keepParent "$APP" "$2"
+          }
+          pack "fpvOS Companion" fpvOS-Companion-macOS.zip
+          pack "fpvOS Companion Next" fpvOS-Companion-Next-macOS.zip
       - uses: actions/upload-artifact@v4
         with:
           name: macos
-          path: fpvOS-Companion-macOS.zip
+          path: |
+            fpvOS-Companion-macOS.zip
+            fpvOS-Companion-Next-macOS.zip
           if-no-files-found: error
 
   # fpvos-winusb.exe: the libwdi helper the Windows app runs (elevated) to bind
@@ -119,6 +130,9 @@ jobs:
         run: cargo tauri build --bundles nsis -- --locked
         env:
           FPVOS_BETAFPV_STOCK_PASSWORDS: ${{ secrets.FPVOS_BETAFPV_STOCK_PASSWORDS }}
+      - name: Package fpvOS Companion Next (nothing compiled again)
+        shell: bash
+        run: desktop/tools/bundle-next.sh nsis
       - name: Stage
         shell: bash
         run: |
@@ -131,16 +145,24 @@ jobs:
           LU=$(sed -n '/^name = "libusb1-sys"$/{n;s/^version = "\(.*\)"$/\1/p;}' desktop/Cargo.lock)
           CH=$(cygpath -u "${CARGO_HOME:-$USERPROFILE/.cargo}")
           cp "$(ls -d "$CH"/registry/src/*/libusb1-sys-"$LU" | head -1)/libusb/COPYING" stage/LICENSE-libusb.txt
-          cp "$(find desktop/target/release/bundle/nsis -name '*.exe' | head -1)" fpvOS-Companion-setup.exe
+          cp -r stage stage-next
+          mv "stage-next/fpvOS Companion.exe" "stage-next/fpvOS Companion Next.exe"
+          NSIS=desktop/target/release/bundle/nsis
+          cp "$(find "$NSIS" -name '*.exe' ! -name '*Next*' | head -1)" fpvOS-Companion-setup.exe
+          cp "$(find "$NSIS" -name '*Next*.exe' | head -1)" fpvOS-Companion-Next-setup.exe
       - name: Zip
         shell: pwsh
-        run: Compress-Archive -Path stage\* -DestinationPath fpvOS-Companion-win.zip -Force
+        run: |
+          Compress-Archive -Path stage\* -DestinationPath fpvOS-Companion-win.zip -Force
+          Compress-Archive -Path stage-next\* -DestinationPath fpvOS-Companion-Next-win.zip -Force
       - uses: actions/upload-artifact@v4
         with:
           name: windows
           path: |
             fpvOS-Companion-win.zip
             fpvOS-Companion-setup.exe
+            fpvOS-Companion-Next-win.zip
+            fpvOS-Companion-Next-setup.exe
           if-no-files-found: error
 
   # Ubuntu 22.04's glibc, so the AppImage and .deb run on older systems too.
@@ -164,22 +186,33 @@ jobs:
         run: cargo tauri build --bundles appimage,deb -- --locked
         env:
           FPVOS_BETAFPV_STOCK_PASSWORDS: ${{ secrets.FPVOS_BETAFPV_STOCK_PASSWORDS }}
+      - name: Package fpvOS Companion Next (nothing compiled again)
+        run: desktop/tools/bundle-next.sh appimage,deb
       - name: Name the files
         run: |
           set -eux
           # -maxdepth 1: bundle/appimage/tools/ holds linuxdeploy's own AppImages
-          cp "$(find desktop/target/release/bundle/appimage -maxdepth 1 -name '*.AppImage' | head -1)" fpvOS-Companion-linux-x86_64.AppImage
-          cp "$(find desktop/target/release/bundle/deb -maxdepth 1 -name '*.deb' | head -1)" fpvOS-Companion-linux-amd64.deb
+          B=desktop/target/release/bundle
+          cp "$(find $B/appimage -maxdepth 1 -name '*.AppImage' ! -name '*Next*' | head -1)" fpvOS-Companion-linux-x86_64.AppImage
+          cp "$(find $B/deb -maxdepth 1 -name '*.deb' ! -name '*Next*' | head -1)" fpvOS-Companion-linux-amd64.deb
+          cp "$(find $B/appimage -maxdepth 1 -name '*Next*.AppImage' | head -1)" fpvOS-Companion-Next-linux-x86_64.AppImage
+          cp "$(find $B/deb -maxdepth 1 -name '*Next*.deb' | head -1)" fpvOS-Companion-Next-linux-amd64.deb
           # the app with WebKitGTK inside, not a 16 MB linuxdeploy tool
           [ "$(stat -c %s fpvOS-Companion-linux-x86_64.AppImage)" -gt 40000000 ]
+          [ "$(stat -c %s fpvOS-Companion-Next-linux-x86_64.AppImage)" -gt 40000000 ]
           cp desktop/linux/60-fpvos-companion.rules .
           dpkg-deb -c fpvOS-Companion-linux-amd64.deb | grep -q 'usr/lib/udev/rules.d/60-fpvos-companion.rules'
+          # installed beside the other: no file of the two packages is the same
+          files() { dpkg-deb -c "$1" | grep -v '/$' | awk '{print $6}' | sort; }
+          [ -z "$(comm -12 <(files fpvOS-Companion-linux-amd64.deb) <(files fpvOS-Companion-Next-linux-amd64.deb))" ]
       - uses: actions/upload-artifact@v4
         with:
           name: linux
           path: |
             fpvOS-Companion-linux-x86_64.AppImage
             fpvOS-Companion-linux-amd64.deb
+            fpvOS-Companion-Next-linux-x86_64.AppImage
+            fpvOS-Companion-Next-linux-amd64.deb
             60-fpvos-companion.rules
           if-no-files-found: error
 
@@ -210,7 +243,9 @@ jobs:
           case "$TAG" in desktop-v*-*) FLAGS="--prerelease" ;; esac
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "fpvOS Companion $VER" $FLAGS \
-              --notes "The fpvOS Companion app for macOS, Windows and Linux: the Companion's page with native USB under it, for the one-time install from stock firmware that macOS and Windows browsers cannot do. On Linux, install the .deb, or for the AppImage copy 60-fpvos-companion.rules to /etc/udev/rules.d/; export video in Chrome."
+              --notes "The fpvOS Companion app for macOS, Windows and Linux: the Companion's page with native USB under it, for the one-time install from stock firmware that macOS and Windows browsers cannot do. On Linux, install the .deb, or for the AppImage copy 60-fpvos-companion.rules to /etc/udev/rules.d/; export video in Chrome. The Next files are the same app on the next version's page, for testers; it installs beside the other."
           fi
           gh release upload "$TAG" dist/fpvOS-Companion-macOS.zip dist/fpvOS-Companion-win.zip dist/fpvOS-Companion-setup.exe \
-            dist/fpvOS-Companion-linux-x86_64.AppImage dist/fpvOS-Companion-linux-amd64.deb dist/60-fpvos-companion.rules --clobber
+            dist/fpvOS-Companion-linux-x86_64.AppImage dist/fpvOS-Companion-linux-amd64.deb dist/60-fpvos-companion.rules \
+            dist/fpvOS-Companion-Next-macOS.zip dist/fpvOS-Companion-Next-win.zip dist/fpvOS-Companion-Next-setup.exe \
+            dist/fpvOS-Companion-Next-linux-x86_64.AppImage dist/fpvOS-Companion-Next-linux-amd64.deb --clobber

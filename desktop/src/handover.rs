@@ -9,6 +9,8 @@
 //! this user's temporary folder; a second start connects to it, waits for its
 //! link (or sends its --gist at once), passes it on, and ends.
 //!
+//! The Next app has a socket of its own (variant.rs).
+//!
 //! One line per message: `link <url>`, `gist <id[/rev]>` or `focus`.
 
 use std::io::{BufRead, BufReader, Write};
@@ -17,7 +19,7 @@ use std::path::PathBuf;
 
 fn socket() -> PathBuf {
     // TMPDIR is per user on macOS
-    std::env::temp_dir().join("io.github.gehee.fpvos-companion.sock")
+    std::env::temp_dir().join(crate::variant::current().socket)
 }
 
 pub enum Role {

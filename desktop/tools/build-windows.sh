@@ -2,7 +2,8 @@
 # The Windows app, cross-built on macOS or Linux: the libwdi helper
 # (windows/build-winusb-helper.sh), then the exe with it inside, zipped with
 # WebView2Loader.dll and the license texts as fpvOS-Companion-win.zip in OUT
-# (default desktop/dist).
+# (default desktop/dist); and the same exe named "fpvOS Companion Next.exe"
+# (src/variant.rs) as fpvOS-Companion-Next-win.zip.
 #   desktop/tools/build-windows.sh
 # Needs MinGW-w64 (x86_64-w64-mingw32-gcc) and Rust's x86_64-pc-windows-gnu
 # target: the runner's image on .56 has both (desktop/ci/Dockerfile). On a Mac
@@ -53,3 +54,6 @@ mkdir -p "$OUT"
 rm -f "$OUT/fpvOS-Companion-win.zip"
 (cd "$STAGE" && zip -q -X -r "$OUT/fpvOS-Companion-win.zip" .)
 unzip -l "$OUT/fpvOS-Companion-win.zip"
+mv "$STAGE/fpvOS Companion.exe" "$STAGE/fpvOS Companion Next.exe"
+rm -f "$OUT/fpvOS-Companion-Next-win.zip"
+(cd "$STAGE" && zip -q -X -r "$OUT/fpvOS-Companion-Next-win.zip" .)
