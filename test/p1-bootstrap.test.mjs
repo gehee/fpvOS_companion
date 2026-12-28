@@ -59,6 +59,7 @@ class FakeHid extends EventTarget {
       if (id !== 4 || this.dropReplies) return;
       if (this.pendingCrc && address === this.pendingCrc.dest && --this.pendingCrc.reads < 0) { this.put(this.pendingCrc.dest, this.pendingCrc.result); this.pendingCrc = null; }
       assert.ok(n <= 16);
+      if (this.fullPacketsLost && 48 + n >= 64) return;
       const reply = new Uint8Array(48 + n), r = new DataView(reply.buffer);
       reply.set(this.get(this.layout.magic, 8)); r.setUint32(20, 1, true); reply[28] = 1;
       r.setUint16(36, 2, true); r.setUint16(38, 12, true); r.setUint32(40, n, true); reply.set(this.get(address, n), 48);
@@ -483,6 +484,16 @@ test('SteadyDigital: the whole recovery lands byte for byte in 15-byte frames, t
   }
   assert.deepEqual(d.booted.args.map((a) => parseInt(a, 16)), [0x24400000, 0x26000000, 0x22080000]);
   assert.equal(d.opened, false);
+});
+
+// At full speed (behind some hubs) a reply that fills the 64-byte packet never arrives (P1 Air 2.1.2, 2026-12-28).
+test('replies stay below a full 64-byte packet, which is lost at full speed', async () => {
+  for (const variant of ['v1', 'v2']) {
+    const device = new FakeHid(variant), fingerprints = await device.fingerprints(); device.fullPacketsLost = true;
+    const link = new P1HidRecovery(device, { stockVersion: variant === 'v2' ? '2.1.2' : '1.0.44', readTimeout: 20, commandPause: 0 });
+    await link.open();
+    try { await link.identify(fingerprints); assert.equal(link.bootloader, variant); } finally { await link.close(); }
+  }
 });
 
 // Detection ('auto'): the v1 probe first, the v2 one only once v1 got no reply.

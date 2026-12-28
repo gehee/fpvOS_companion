@@ -200,7 +200,7 @@ function setup(tag, count, address) {
   p.set(new TextEncoder().encode(tag)); v.setUint32(4, count, true); v.setBigUint64(8, BigInt(address), true); return p;
 }
 export class P1HidRecovery {
-  constructor(device, { stockVersion = '1.0.44', ramFiles = P1_RAM_FILES, readChunk = 16, writeChunk, signal, progress = () => {}, log = () => {}, readTimeout = 3000, commandPause = 200, label = 'P1' } = {}) {
+  constructor(device, { stockVersion = '1.0.44', ramFiles = P1_RAM_FILES, readChunk = 8, writeChunk, signal, progress = () => {}, log = () => {}, readTimeout = 3000, commandPause = 200, label = 'P1' } = {}) {
     const { layout, candidates } = p1Bootloader(stockVersion);
     this.layout = layout; this.candidates = candidates; this.bootloader = null; this.stockVersion = stockVersion;
     this.ramFiles = ramFiles; this.readChunk = readChunk; this.chunkOption = writeChunk;
@@ -269,8 +269,11 @@ export class P1HidRecovery {
       cancelled(this.signal, this.label);
       const count = Math.min(this.readChunk, size - offset);
       // Input report 4 is only 64 bytes. The protocol adds 48 bytes of headers.
-      // readChunk is the data bytes per reply (P1: 16 → 64-byte report; the
-      // SteadyDigital is asked for 8 → 56-byte report).
+      // readChunk is the data bytes per reply: 8 → 56-byte report. 16 makes a
+      // 64-byte report, which exactly fills the largest packet full-speed USB
+      // allows. The loader falls back to full speed (12 Mbit/s) behind some
+      // hubs, and there a P1 Air on 2.1.2 answered 8 and 15 but never 16
+      // (2026-12-28). At high speed the endpoint takes 1024-byte packets.
       let finish, fail;
       const reply = new Promise((resolve, reject) => { finish = resolve; fail = reject; });
       reply.catch(() => {}); // A disconnect can reject while sendReport is still pending.
