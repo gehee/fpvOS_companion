@@ -12,6 +12,8 @@ import { keepSettings, giveBackSettings } from './kept-settings.js';
 import { readBanks } from './banks.js';
 import { LinkLostError, deviceModeOf, deviceModeRequest, CMD, rebootPayload, withTimeout, wrongUnitOf, wrongUnitText } from './transports/ascent.js';
 import { WebSerialLink } from './transports/web-serial.js';
+import { TinkerGlassLink, TINKERGLASS_USB } from './transports/tinkerglass-usb.js';
+import { FPVOS_GOGGLES3, gogglesPort, knownGoggles } from './devices/fpvos-goggles3.js';
 import {
   PROFILES, USB_FILTERS, CONNECT_FILTERS, getProfile, profileForUsb, profileForDevice, preparationsForUsb, preparationsForLoader, leftInUpdateMode, preparationNamed,
 } from './devices/index.js';
@@ -38,7 +40,7 @@ import { downloadFile } from './download.js';
 import { buildBundle, settingsText } from './report/bundle.js';
 import { unitReportSerial, unitReportSsh } from './report/sources.js';
 
-const isOurs = (port) => !!profileForUsb(port.getInfo());
+const isOurs = (port) => !!port.webusb || !!profileForUsb(port.getInfo());
 const hex4 = (n) => (n ?? 0).toString(16).padStart(4, '0');
 const usbId = (port) => `${hex4(port.getInfo().usbVendorId)}:${hex4(port.getInfo().usbProductId)}`;
 
@@ -241,7 +243,7 @@ function reportUnit() {
   const connected = !!state.link && !state.connecting && !!state.info && !!state.profile;
   const about = connected ? state.profile.meta.describe(state.info) : null;
   const app = desktopApp();
-  return { connected, name: about?.model || state.profile?.meta.name || '', fpvos: !!about?.fpvos, ground: !!(connected && state.profile.meta.ground),
+  return { connected, name: about?.model || state.profile?.meta.name || '', fpvos: !!about?.fpvos, ground: !!(connected && state.profile.meta.ground && !state.profile.meta.settingsOnly),
     ssh: !!app && !app.needs({ ssh: 2 }).length };
 }
 window.fpvosReport = { parts: reportParts, save: saveFile, unit: reportUnit, log };
@@ -329,7 +331,7 @@ const desktopUsb = () => PROFILES.flatMap((p) => (recipeFor(p)?.usb ?? []).map((
 const viaChooser = new WeakSet();
 async function knownUnit() {
   const ports = await navigator.serial.getPorts().catch(() => []);
-  const ours = ports.filter(isOurs);
+  const ours = [...ports.filter(isOurs), ...await knownGoggles()];
   if (ours.length !== 1 || viaChooser.has(ours[0])) return null;
   if (ports.some((p) => !isOurs(p) && preparationsForUsb(p.getInfo()).length)) return null;
   return ours[0];
@@ -382,6 +384,23 @@ async function connect(picked = null) {
   await openPort(port);
 }
 
+// The DJI Goggles 3 (devices/fpvos-goggles3.js): they are on WebUSB, whose chooser
+// is not the serial ports', so they have a button of their own.
+async function connectGoggles() {
+  state.gogglesNote = null;
+  let [port] = await knownGoggles();
+  if (!port) {
+    try {
+      port = gogglesPort(await navigator.usb.requestDevice({ filters: [TINKERGLASS_USB] }));
+    } catch {   // chooser closed, as when there was nothing in it
+      state.gogglesNote = 'No goggles in the list? Start TinkerGlass on them first, with the USB cable in.';
+      render();
+      return;
+    }
+  }
+  await connectHere(port);
+}
+
 // What may hold a unit's port: said where an open fails.
 const closeHolders = () => `Close ${desktopApp() ? 'any browser tab of fpvOS Companion' : 'the fpvOS Companion app if it is open, any other tab of this page'}, `
   + "and any program that may use it (the vendor's PC tool, a configurator, a serial terminal)";
@@ -412,8 +431,9 @@ async function openPort(port, { again = false } = {}) {
   if (state.link || state.busy || state.connecting || !isOurs(port)) return;
   const before = lastOpenError;
   state.connecting = true;
-  const usbProfile = profileForUsb(port.getInfo());
-  const link = new WebSerialLink(port, {
+  const usbProfile = port.webusb ? FPVOS_GOGGLES3 : profileForUsb(port.getInfo());
+  state.gogglesNote = null;
+  const link = port.webusb ? new TinkerGlassLink(port, { log }) : new WebSerialLink(port, {
     // fpvOS boards share USB IDs and the same strict transport. Resolve the
     // board from FIND_DEVICE; each stage supplies its reconnect policy.
     acceptPort: (info) => profileForUsb(info) === usbProfile,
@@ -433,6 +453,14 @@ async function openPort(port, { again = false } = {}) {
   } catch (first) {
     // another tab of this page may have it: ask, then try once more
     log(`open: ${first.message}`, again && first.message === before ? 'debug' : 'warn');
+    if (port.webusb) {   // the link says what to do; nothing to gain from a second try
+      state.gogglesNote = first.message;
+      viaChooser.add(port);
+      state.connecting = false;
+      setUnitStatus('error', first.message);
+      render();
+      return;
+    }
     askTabsToRelease(usbId(port));
     await new Promise((r) => setTimeout(r, 1500));
     try {
@@ -465,7 +493,8 @@ async function openPort(port, { again = false } = {}) {
     // The recovery of another unit (the one Connect was told this is): it
     // found this unit's flash, takes nothing, and no install is offered.
     state.wrongUnit = wrongUnitOf(state.info);
-    state.profile = state.stranded || state.wrongUnit ? null : profileForDevice(state.info, port.getInfo());
+    state.profile = state.stranded || state.wrongUnit ? null
+      : port.webusb ? (usbProfile.meta.identity.matches(state.info) ? usbProfile : null) : profileForDevice(state.info, port.getInfo());
     state.unlockOverride = null;
     // a unit that says which it is (the P1 ground units on fpvOS): not asked
     const said = state.profile?.meta.unitOf?.(state.info, port.info?.product);
@@ -496,7 +525,8 @@ async function openPort(port, { again = false } = {}) {
       : state.wrongUnit ? wrongUnitWhole(state.wrongUnit) : 'Connected device has no supported hardware profile.');
   } catch (e) {
     log(`no answer to FIND_DEVICE: ${e.message}`, 'error');
-    setUnitStatus('error', 'The port opened but the device does not answer. Wait for it to finish booting, then reconnect. '
+    if (port.webusb) state.gogglesNote = 'fpvOS on the goggles does not answer. Start it there again, then connect again.';
+    setUnitStatus('error', state.gogglesNote ?? 'The port opened but the device does not answer. Wait for it to finish booting, then reconnect. '
       + 'If other USB devices are plugged in (a flight controller, an ESP32 board), unplug them and plug the unit straight into the computer.');
     await link.close();
     state.link = state.session = state.info = state.profile = state.stranded = state.wrongUnit = null; state.unitId = undefined;
@@ -2692,6 +2722,10 @@ function renderView() {
   const connected = !!state.link;
   // none during a stock unit's install: its flow opens and closes the ports itself
   $('header-connect').hidden = !('serial' in navigator) || inFlow();
+  $('goggles-connect').hidden = !('usb' in navigator) || !('serial' in navigator) || !!deviceApi() || connected || inFlow();
+  $('goggles-connect').disabled = !!state.busy || !!state.connecting;
+  $('goggles-note').hidden = !state.gogglesNote || connected;
+  $('goggles-note').textContent = state.gogglesNote ?? '';
   renderConnect();
   $('header-unit').hidden = !connected;   // its words: render()
   if (v === 'home') renderHome();
@@ -2766,12 +2800,12 @@ function renderHome() {
   // with a unit connected: Configuration for any unit on fpvOS (an air unit has
   // its Unit tab), the Gallery for fpvOS receivers and goggles; a unit still on
   // stock has only the Flasher
-  const known = connected && !!about;
+  const known = connected && !!about, full = known && !state.profile.meta.settingsOnly;
   $('go-configure').hidden = !known || !about.fpvos;
   // the Gallery only with a receiver or goggles on fpvOS connected
-  $('go-gallery').hidden = !known || !(state.profile.meta.ground && about.fpvos);
+  $('go-gallery').hidden = !full || !(state.profile.meta.ground && about.fpvos);
   // Diagnostics too: its logs and screenshots are a receiver's or goggles' on fpvOS
-  $('go-diagnostics').hidden = !known || !(state.profile.meta.ground && about.fpvos);
+  $('go-diagnostics').hidden = !full || !(state.profile.meta.ground && about.fpvos);
   $('home-unit').hidden = !badge || !connected;
   if (badge) {
     $('home-unit-name').textContent = badge.kind === 'install' ? 'This unit runs its stock firmware.' : 'A newer fpvOS is available for this unit.';
@@ -2993,6 +3027,7 @@ function render() {
   if (['configure', 'mods', 'courses', 'gallery'].includes(view()) && !state.link && !state.connecting) {
     history.replaceState(history.state, '', `${location.pathname}${location.search}#home`);
   }
+  if (view() === 'gallery' && state.profile?.meta.settingsOnly) history.replaceState(history.state, '', `${location.pathname}${location.search}#home`);
   // Diagnostics is a receiver's or goggles' on fpvOS: not open with no unit,
   // nor with an air unit or a unit on stock connected
   if (view() === 'diagnostics' && !state.connecting) {
@@ -3062,7 +3097,9 @@ function render() {
   $('clock-note').textContent = state.clockNote ?? clockNote();
   $('mode-restart').disabled = state.busy || state.connecting;
   $('firmware').hidden = deviceMode === 'bridge' || !!state.stranded || !!state.wrongUnit || installsNothing(state.profile, state.info);
-  $('installs-elsewhere').hidden = !(installsNothing(state.profile, state.info) && deviceMode !== 'bridge');
+  const mod = !!state.profile?.meta.settingsOnly;
+  $('installs-elsewhere').hidden = mod || !(installsNothing(state.profile, state.info) && deviceMode !== 'bridge');
+  $('installs-mod').hidden = !mod;
   const about = info && state.profile ? state.profile.meta.describe(info) : null;
   const deviceName = about?.model ?? (state.stranded ? `${state.stranded.meta.updateModeModel}, in update mode`
     : state.wrongUnit ? `${state.wrongUnit.is}, on the ${state.wrongUnit.chosen} recovery`
@@ -3080,7 +3117,7 @@ function render() {
   renderView();
   // Configuration: the Canopy HUD's layout, on the goggles that keep a clock
   // (kestrel-gnd running), never in bridge mode
-  renderConfig({ deviceMode, onFpvos, goggle: clock && deviceMode !== 'bridge', about, updaterOnly, name: deviceName });
+  renderConfig({ deviceMode, onFpvos, goggle: (clock || mod && onFpvos) && deviceMode !== 'bridge', about, updaterOnly, name: deviceName });
 
   // what to flash: the newest release for this unit unless something else was chosen
   const releases = releasesFor(cardProfile());
@@ -3270,6 +3307,7 @@ function renderCard({ about, updaterOnly, releases, deviceMode, ready }) {
     : state.stranded ? 'Left in update mode'
     : state.wrongUnit ? 'Not this unit\'s recovery'
     : deviceMode === 'bridge' ? 'In bridge mode'
+    : meta?.settingsOnly ? 'fpvOS as a TinkerGlass mod'
     : installsNothing(cardProfile(), state.info) ? 'fpvOS from an SD card'
     : !about ? (state.connecting ? 'Connecting…' : 'Unsupported device')
     : !about.fpvos || updaterOnly ? 'Install fpvOS'
@@ -3439,6 +3477,7 @@ function init() {
   $('header-connect').onclick = () => (state.link ? disconnect()
     : deviceApi() ? connectChosen()
     : view() === 'flasher' ? connect() : connectHere());
+  $('goggles-connect').onclick = connectGoggles;
   if (deviceApi()) {
     $('start-lead').textContent = 'Plug your device into this computer with a USB cable, choose it at the top right, then press Connect.';
     $('device-select').onchange = chooseDevice;

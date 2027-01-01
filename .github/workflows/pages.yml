@@ -57,6 +57,8 @@ jobs:
           python3 tools/package-fpvos-draco-air-recovery.py --check
       - name: Browser integration (simulated devices)
         run: node test/browser-check.mjs
+      - name: Browser integration (DJI Goggles 3 on WebUSB, simulated)
+        run: node test/goggles3-browser-check.mjs
       - name: Browser integration (Map Editor, map servers faked)
         run: node test/courses-browser-check.mjs
       - name: Browser integration (Map Editor, a mod's map)
