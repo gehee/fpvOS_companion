@@ -845,6 +845,8 @@
     <!-- the desktop app: the units on USB, the one Connect opens (app.js renderDevices) -->
     <select id="device-select" aria-label="Unit on USB" hidden></select>
     <!-- Connect / Disconnect as an icon: plug apart (lime), plug in (outlined, lit), cut (hover, red) -->
+    <!-- the DJI Goggles 3: on WebUSB, a chooser of its own (app.js connectGoggles) -->
+    <button id="goggles-connect" title="Connect DJI Goggles 3 running fpvOS with TinkerGlass" hidden>DJI Goggles 3</button>
     <button id="header-connect" title="Connect" hidden>
       <svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21l3.5-3.5M17.5 6.5 21 3M7.5 11.5 5.8 13.2a3.5 3.5 0 0 0 0 5l0 0a3.5 3.5 0 0 0 5 0l1.7-1.7zM16.5 12.5l1.7-1.7a3.5 3.5 0 0 0 0-5l0 0a3.5 3.5 0 0 0-5 0L11.5 7.5zM10 10l-1.5-1.5M14 14l1.5 1.5"/></svg>
       <svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21l4-4M17 7l4-4M8.5 10.5l5 5-1.8 1.8a3.5 3.5 0 0 1-5 0l0 0a3.5 3.5 0 0 1 0-5zM15.5 13.5l-5-5 1.8-1.8a3.5 3.5 0 0 1 5 0l0 0a3.5 3.5 0 0 1 0 5zM10 12l-1.5-1.5M12 14l1.5 1.5"/></svg>
@@ -867,6 +869,8 @@
     This browser cannot talk to USB serial devices. Use Chrome or Edge on a desktop computer,
     and open this page over <code>https://</code> or <code>http://localhost</code>.
   </div>
+
+  <div id="goggles-note" class="banner" role="status" hidden></div>
 
   <!-- Home: the Companion's functions, one card each. A later one is one
        more card and one more view. -->
@@ -1232,6 +1236,7 @@
       <a class="vrxpro-card" href="https://github.com/gehee/fpvOS/releases/download/2026.12.beta1/fpvos-ascent-vrxpro-2026.12.beta1.img.xz">the VRX Pro's microSD image ↗</a>
       to it once more, as the <a href="https://github.com/gehee/fpvOS/blob/main/docs/INSTALL.md" target="_blank" rel="noopener">install guide</a> says<span data-card="updates" hidden>: from then on fpvOS updates from this page, settings and recordings kept</span>.
       Its clock and device mode are in <a href="#configure">Configuration</a>; its way back to stock is below.</p>
+    <p id="installs-mod" class="note" hidden>TinkerGlass installs and updates fpvOS on these goggles. Its settings are in <a href="#configure">Configuration</a>.</p>
     <!-- In bridge mode the radio is another device's: nothing to install, and
          the way back is Configuration's device mode. -->
     <p id="bridge-note" class="notice" hidden>It is in bridge mode: its radio is on USB for another device, and

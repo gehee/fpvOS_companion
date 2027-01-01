@@ -15,6 +15,17 @@ archive.js → xz.js / checksum.js
 firmware.js → container and version helpers
 ```
 
+## DJI Goggles 3 (WebUSB)
+
+fpvOS on the DJI Goggles 3 is a mod of TinkerGlass, which puts two alike interfaces on USB.
+`transports/tinkerglass-usb.js` takes the highest free one over WebUSB (TinkerGlass's own page
+takes the lowest), and opens a stream to the mod `fpvos`; the frames in it are those of the
+serial port, so `Session` and `hud-config.js` are used unchanged. Its profile
+(`devices/fpvos-goggles3.js`) is not in `PROFILES`: the goggles are not in the serial chooser,
+have a button of their own, and only their settings are reached. Chrome and Edge only; the
+desktop app has no WebUSB. `test/goggles3-usb.mjs` are made-up goggles for the Node and the
+browser checks. Tried on a DJI Goggles 3 on 2027-01-01.
+
 ## Device profiles
 
 Each module in `devices/` exports a profile with three sections:
