@@ -7,5 +7,6 @@
   { "repo": "gehee/fpvOS_mod_ar_lockdown", "level": "official", "approved": { "2.0.0": "3f3b98ec029aa47fc54eb8c2781c9459034a92eb16ed8411fc77bfcd8ba75e1b" } },
   { "repo": "gehee/fpvOS_mod_ar_popup_gates", "level": "official", "approved": { "2.0.0": "b6c9d632af00c0beb5dacb06442963ba0c60bdddace6a42307dc36d80f4637e8" } },
   { "repo": "gehee/fpvOS_mod_ar_snake", "level": "official", "approved": { "2.0.0": "01f858bdcc8dbc9ccf5dff50762b7142bf7a61eea1e5b934dd60feab59bd6e7d" } },
-  { "repo": "gehee/fpvOS_mod_ar_worlds", "level": "official", "approved": { "2.0.0": "6df1e6fe64f9687dbbda86949451c05adfed743c25ad47d8161dc91c5bd23cec" } }
+  { "repo": "gehee/fpvOS_mod_ar_worlds", "level": "official", "approved": { "2.0.0": "6df1e6fe64f9687dbbda86949451c05adfed743c25ad47d8161dc91c5bd23cec" } },
+  { "repo": "abdukir/fpvOS_mod_ar_dogfight", "level": "listed" }
 ]
