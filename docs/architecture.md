@@ -237,5 +237,9 @@ selected, including postboot bundle SHA-256, read-only active-stock mapping,
 and unchanged stock-root/GPT checks. UI kernel/DTB restoration returned to
 stock 18.21.10 with verified factory identity; the restored image payloads match
 the official release. The official vendor `.img` stock-to-stock route also passed.
+Stock 18.21.17 is accepted by comparison of Caddx's two images, not yet by an
+install on a unit: same NAND layout and device tree, kernel and U-Boot that
+differ in build stamps only, the same `web:` clean hook and `ota-prepare.sh`,
+and an `ar_fpv_upgrade` whose file upload and reboot code is unchanged.
 No backup export is performed. Arbitrary vendor-image
 installation and the stock-kernel firmware profile remain unsupported.

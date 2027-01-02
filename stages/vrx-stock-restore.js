@@ -14,6 +14,7 @@ import { CMD } from '../transports/ascent.js';
 // different systems and kernels: the version alone does not say which.
 export const VRX_STOCK_ROOTS = Object.freeze({
   '8be9f28a1e0d26e8f8ccca3d721ac863c75f26ec0f261a67a40c71f9ac1012a5': { version: '19.1.1', built: '2026-11-18' },
+  '0b777e7b4262a60c41fff757985f56e81fd9eb54ca3ea86e7c9160c8ae628324': { version: '18.21.17', built: '2026-11-11' },
   '5badd2d1b56064ee2bc2bfdbdae7450fa8c8fefb21daa17a82864ac02044f553': { version: '18.21.10', built: '2026-08-14' },
   '65ecb4824e8cf0b497f504a39117d00ea18a5108285f032c65dc2e078f1f18b9': { version: '17.5.8', built: '2026-05-13' },
   'f5348a8537d1ca4b24807bbe88bd4d9eb8220dbd0bd52dd17fa5368c3f0136cc': { version: '17.5.8', built: '2026-04-20' },

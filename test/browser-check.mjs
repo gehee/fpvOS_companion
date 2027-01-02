@@ -2597,7 +2597,11 @@ try {
   const LINUX_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36';
   await cdp('Emulation.setUserAgentOverride', { userAgent: LINUX_UA });
   // ONLY=exportView,unifiedRecording runs those scenarios alone
-  const ONLY = { stockVersions, nexusX5, preparationBlockedOffLinux: () => preparationBlockedOffLinux(LINUX_UA), catalogInstall, catalogInstallStillStock, gtPro, gtProBack, gtProStock, gtProKept, overFpvos, exportView, unifiedRecording, configuration, arSettings, wifiSettings, unitChoice, flowFileNotCarriedOver, oneQuestion, stockCardKept, galleryUnits, saveLogs, staleBootstrap, portHeld, connectByHand, downloadRetries, stockDownloadFirst, vrxProUpdate, vrxProTools };
+  const vrxBootstrap = async () => [
+    ...await scenario('stock-to-fpvos', '?device=vrx&fw=18_21_10', { reselect: true, file:fwu, source:fwu, profile:'ascent-vrx', bootstrap:true }),
+    ...await scenario('stock-to-fpvos-18-21-17', '?device=vrx&fw=18_21_17', { reselect: true, file:fwu, source:fwu, profile:'ascent-vrx', bootstrap:true }),
+  ];
+  const ONLY = { vrxBootstrap, caddxRestore: () => caddxRestore(path.resolve(process.env.VRX_IMG)), stockVersions, nexusX5, preparationBlockedOffLinux: () => preparationBlockedOffLinux(LINUX_UA), catalogInstall, catalogInstallStillStock, gtPro, gtProBack, gtProStock, gtProKept, overFpvos, exportView, unifiedRecording, configuration, arSettings, wifiSettings, unitChoice, flowFileNotCarriedOver, oneQuestion, stockCardKept, galleryUnits, saveLogs, staleBootstrap, portHeld, connectByHand, downloadRetries, stockDownloadFirst, vrxProUpdate, vrxProTools };
   if (process.env.ONLY) {
     for (const n of process.env.ONLY.split(',')) {
       if (!ONLY[n]) throw new Error(`ONLY: no scenario ${n} (${Object.keys(ONLY).join(', ')})`);
@@ -2629,7 +2633,7 @@ try {
   failures.push(...await gtProBridge());
   failures.push(...await overFpvos());
   failures.push(...await wrongUnitRecovery());
-  failures.push(...await scenario('stock-to-fpvos', '?device=vrx&fw=18_21_10', { reselect: true, file:fwu, source:fwu, profile:'ascent-vrx', bootstrap:true }));
+  failures.push(...await vrxBootstrap());
   failures.push(...await staleBootstrap());
   failures.push(...await scenario('fpvos-update', '?device=fpvos', { reselect:false, file:fwu, source:fwu, profile:'fpvos-ar9311' }));
   failures.push(...await scenario('p1-update', '?device=p1&startupDelay=8000', { reselect:false, file:p1Fwu, source:p1Fwu, profile:'fpvos-p1-air' }));

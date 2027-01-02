@@ -4,7 +4,7 @@ import { aswBoard, compareVersions } from './firmware.js';
 import { openFirmware } from './archive.js';
 import { md5hex } from './transports/ascent.js';
 import { formatBytes } from './devices/common.js';
-import { supportsAr9311Bootstrap } from './stages/ar9311-bootstrap.js';
+import { supportsAr9311Bootstrap, BOOTSTRAP_STOCK_VERSIONS } from './stages/ar9311-bootstrap.js';
 import { unitIssues } from './install-flow.js';
 
 export async function prepareFirmware(file, { profile = null, onProgress = () => {} } = {}) {
@@ -78,7 +78,7 @@ export function evaluateSelection({ info = null, profile = null, image = null, s
   if (bootstrapRequested) {
     issues.push(bootstrapSelected
       ? { level: 'warn', text: 'Experimental stock-to-fpvOS bootstrap: stages the bundled RAM updater and changes USB identity. Disconnect other VRXs and explicitly select this unit’s RAM updater. Shared kernel/DTB writes are not power-loss atomic. No backup export is performed.' }
-      : { level: 'error', text: 'The bundled bootstrap requires a healthy normal-mode standard VRX on stock 17.5.3, 17.5.8 or 18.21.10.' });
+      : { level: 'error', text: `The bundled bootstrap requires a healthy normal-mode standard VRX on stock ${BOOTSTRAP_STOCK_VERSIONS.slice(0, -1).join(', ')} or ${BOOTSTRAP_STOCK_VERSIONS.at(-1)}.` });
   }
   if (target && parsed?.profileId && target.meta.id !== parsed.profileId && !(bootstrapRequested && target === profile)) issues.push({ level: 'error', text: `This image is for ${getProfile(parsed.profileId).meta.name}, not ${target.meta.name}.` });
   // what the connected unit's own firmware cannot install (a P1 on fpvOS from before the root moved to flash)

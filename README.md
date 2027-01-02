@@ -94,6 +94,7 @@ image without a version check, so other Lite versions may work).
 | Ascent VRX | 17.5.3 | ☑️ | ☑️ | ☑️ | checked on hardware (rated Boots); stock version and host OS not recorded |
 | | 17.5.8 | ☑️ | ☑️ | ☑️ | |
 | | 18.21.10 | ☑️ | ☑️ | ☑️ | |
+| | 18.21.17 | | | | checked against 18.21.10's image, not run on a unit yet; Caddx's 18.21.18 VRX image is the same file, byte for byte |
 | BETAFPV P1 Air | 1.0.44 | ✅ | ✅ | ✅ | Linux: flashed by gehee (Linux Chromium, 2026-11-03), and again from this page 2026-11-23 (Linux Chromium), its bootloader detected with no version to pick. Windows (app 0.4.2) and macOS (app 0.4.5): through the fpvOS Recovery app, 2026-11-23, its bootloader detected the same way |
 | | 2.0.5 | ☑️ | ❌ | ❌ | bootloader checked offline only; needs a P1 build with the U-Boot bank-selection fix |
 | | 2.0.6 | ☑️ | ❌ | ❌ | bootloader checked offline only; needs the bank-selection fix |

@@ -5,7 +5,7 @@
   "board_id": 485,
   "source": "https://github.com/gehee/fpvOS",
   "source_commit": "e4b1ff78be24b87c64171626f0a82fe7b21f4044",
-  "supported_stock_firmware": ["17.5.3", "17.5.8", "18.21.10"],
+  "supported_stock_firmware": ["17.5.3", "17.5.8", "18.21.10", "18.21.17"],
   "files": {
     "fpvos-update-ar9311": {
       "size": 1087056,

@@ -82,6 +82,15 @@ test('only supported healthy stock identities can select install bootstrap; rest
   const plan = evaluateSelection({info:before,profile:stock,image});
   assert.ok(plan.canFlash && plan.bootstrapSelected);
   assert.equal(plan.executionProfile,fpvos); assert.equal(plan.unlockAvailable,false);
+  for (const v of ['17_5_3','17_5_8','18_21_10','18_21_17']) {
+    const info = {...before,firmware:`Ascent_G_Gnd_${v}`};
+    assert.equal(supportsAr9311Bootstrap(info),true,v);
+    assert.ok(evaluateSelection({info,profile:stock,image}).canFlash,v);
+  }
+  // a stock nobody compared stays refused, and the refusal names every version taken
+  const refused = evaluateSelection({info:{...before,firmware:'Ascent_G_Gnd_18_21_16'},profile:stock,image});
+  assert.equal(refused.canFlash,false);
+  assert.match(refused.issues.map((i) => i.text).join(),/17\.5\.3, 17\.5\.8, 18\.21\.10 or 18\.21\.17\./);
   for (const change of [{serial:''},{status:-1},{firmware:'Ascent_G_Gnd_99_1_0'},{name:'Ascent_VRX_Pro'},{hardware:'FPV-Ascent-Gnd-485-V0.0-0.0'}]) {
     assert.equal(supportsAr9311Bootstrap({...before,...change}),false);
     assert.equal(evaluateSelection({info:{...before,...change},profile:stock,image}).canFlash,false);
