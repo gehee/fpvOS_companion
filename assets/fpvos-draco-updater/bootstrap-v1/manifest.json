@@ -4,12 +4,10 @@
   "board": "draco",
   "board_id": 1146241871,
   "source": "https://github.com/gehee/fpvOS",
-  "source_commit": "0c8d2492456ff4a2aee1cf26729ec9cdb6dba314",
-  "release": "2027.1.beta1",
+  "source_commit": "34e13447337d61ff2d7b088eff6d4486093641d1",
   "stock": {
     "product": null,
     "versions": [
-      "HGL_AirPro_V1.0.0B02",
       "HGL_GndPro_V2.0.0B02",
       "HGLRC_PRO_V2.0.0B03",
       "HGLRC_VRXPro_V2.0.0B04",
@@ -17,7 +15,6 @@
       "HGLRC_VRXPro_V2.0.0B07"
     ],
     "start_clean_system_sha256": {
-      "HGL_AirPro_V1.0.0B02": "dc802e48d52086fdfb8c7681d1133d4ad790fc2d107b8259f478bb035dd3b132",
       "HGL_GndPro_V2.0.0B02": "dc802e48d52086fdfb8c7681d1133d4ad790fc2d107b8259f478bb035dd3b132",
       "HGLRC_PRO_V2.0.0B03": "dc802e48d52086fdfb8c7681d1133d4ad790fc2d107b8259f478bb035dd3b132",
       "HGLRC_VRXPro_V2.0.0B04": "dc802e48d52086fdfb8c7681d1133d4ad790fc2d107b8259f478bb035dd3b132",
@@ -27,8 +24,8 @@
   },
   "files": {
     "fpvos-update-draco.xz": {
-      "size": 510976,
-      "sha256": "6ee81f1517e91397a4ebd0a23822d9cedc327555c6db98d17369dad9edcd1a93"
+      "size": 486360,
+      "sha256": "375e28e9949674627006e2f49a293171aa9bca4dabb16bb03897cc89077750ef"
     },
     "bootstrap.sh": {
       "size": 897,

@@ -16,17 +16,17 @@ import { FPVOS_DRACO } from '../devices/fpvos-draco.js';
 const fetcher = async (url) => new Response(await fs.readFile(new URL(url)));
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const B07 = 'HGLRC_VRXPro_V2.0.0B07';
-// The six official HGLRC builds for the goggle: HGLRC's own packages, 2025-12 to 2026-06
-const SIX = ['HGL_AirPro_V1.0.0B02', 'HGL_GndPro_V2.0.0B02', 'HGLRC_PRO_V2.0.0B03',
+// The five official HGLRC builds for the goggle: HGLRC's own packages, 2025-12 to 2026-06
+const FIVE = ['HGL_GndPro_V2.0.0B02', 'HGLRC_PRO_V2.0.0B03',
   'HGLRC_VRXPro_V2.0.0B04', 'HGLRC_VRXPro_V2.0.0B05', B07];
-// HGLRC's V2.0.0B03 ground package's sdk_version.json, and V1.0.0B02's (no product)
-const sdk = (version, product = true) => `{\n\t"hardware_version":     "V1.0",\n        "software_version":     "${version}",\n        "sequence_number":      "0.0.0.0"${product ? ',\n        "product_version":      "A1_GND"' : ''}\n}\n`;
+// HGLRC's V2.0.0B03 ground package's sdk_version.json: every official GND build names the product
+const sdk = (version) => `{\n\t"hardware_version":     "V1.0",\n        "software_version":     "${version}",\n        "sequence_number":      "0.0.0.0",\n        "product_version":      "A1_GND"\n}\n`;
 
-test('the Draco installer loads, matches its manifest, and is for its board and the six stock builds', async (t) => {
+test('the Draco installer loads, matches its manifest, and is for its board and the five stock builds', async (t) => {
   const a = await loadDracoBootstrap({ fetcher });
   assert.equal(a.manifest.board, 'draco');
   assert.equal(a.manifest.board_id, 1146241871);
-  assert.deepEqual(a.manifest.stock.versions, SIX);
+  assert.deepEqual(a.manifest.stock.versions, FIVE);
   assert.equal(a.staged, 'fpvos-update.xz');
   assert.equal(sha(a.binary.bytes), a.manifest.files['fpvos-update-draco.xz'].sha256);
   // the launcher is the SteadyDigital's, byte for byte
@@ -39,7 +39,8 @@ test('the Draco installer loads, matches its manifest, and is for its board and 
   if (a.manifest.release) assert.ok(text.includes(`\n${a.manifest.release}\n`) && !/\d\+g[0-9a-f]{7}/.test(text), 'the installer reports another version');
   else assert.ok(text.includes(`+g${a.manifest.source_commit.slice(0, 8)}`), 'the installer reports another commit');
   // the stocks it runs on, checked again on the unit, and its board's USB serial
-  for (const v of SIX) assert.ok(text.includes(v), `the installer does not know ${v}`);
+  for (const v of FIVE) assert.ok(text.includes(v), `the installer does not know ${v}`);
+  assert.ok(!text.includes('HGL_AirPro_V1.0.0B02'), 'the installer still knows the dropped V1 image');
   assert.ok(text.includes('fpvos-draco') && !text.includes('fpvos-steadydigital'));
 });
 
@@ -59,12 +60,10 @@ function verdict(assets, file) {
   try { return execFileSync('/bin/sh', ['-c', script], { encoding: 'utf8' }).trim(); } catch (e) { return String(e.stdout).trim(); }
 }
 
-test('it takes all six official builds, whether or not they name a product, and no other version', async () => {
+test('it takes all five official builds, and no other version', async () => {
   const draco = await loadDracoBootstrap({ fetcher }), sd = await loadSteadyDigitalBootstrap({ fetcher });
-  for (const v of SIX) {
-    // V1.0.0B02's sdk_version.json carries no product_version
-    const named = v !== 'HGL_AirPro_V1.0.0B02';
-    assert.equal(verdict(draco, sdk(v, named)), `STOCK ${named ? 'A1_GND' : '-'} ${v} V1.0\nTAKEN`, v);
+  for (const v of FIVE) {
+    assert.equal(verdict(draco, sdk(v)), `STOCK A1_GND ${v} V1.0\nTAKEN`, v);
   }
   for (const v of ['HGL_GndPro_V1.0.0B02', 'SD10P_V2.0.0B03', `${B07}1`]) {
     assert.match(verdict(draco, sdk(v)), new RegExp(`REFUSED: stock version not tested for this install: ${v.replaceAll('.', '\\.')}$`));

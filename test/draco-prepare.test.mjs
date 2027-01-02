@@ -52,6 +52,6 @@ test('the SteadyDigital recovery set is never accepted for a Draco (wrong board,
 test('the Draco is a receiver, and its recovery names the stock it is for as the unit does', async () => {
   assert.equal(FPVOS_DRACO.meta.ground, true, 'Configuration and the Gallery take it');
   const { manifest } = await loadDracoRecovery({ fetcher: fetchAssets });
-  assert.deepEqual(manifest.supported_stock_firmware, ['HGL_AirPro_V1.0.0B02', 'HGL_GndPro_V2.0.0B02',
+  assert.deepEqual(manifest.supported_stock_firmware, ['HGL_GndPro_V2.0.0B02',
     'HGLRC_PRO_V2.0.0B03', 'HGLRC_VRXPro_V2.0.0B04', 'HGLRC_VRXPro_V2.0.0B05', 'HGLRC_VRXPro_V2.0.0B07']);
 });

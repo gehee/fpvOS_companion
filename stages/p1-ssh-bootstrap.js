@@ -80,7 +80,7 @@ export const P1_SSH_BOARDS = Object.freeze({
     // .100 first (its gadget and hotplug scripts); its run.sh sets .99
     remotes: Object.freeze([[192, 168, 3, 100], [192, 168, 3, 99]]) }),
   draco: Object.freeze({ name: 'Draco', secret: DRACO_SSH_SECRET, base: new URL('../assets/fpvos-draco-updater/bootstrap-v1/', import.meta.url),
-    manifestSha256: '806410765591db9974ae4e453d34420235b80b1ec0b08ae687884a9a40d16147', boardId: 1146241871, product: null,
+    manifestSha256: '0e45e441d7b87d4a6d93a047615de560d04483f2c1dd671f9024ce9ba8cdebb3', boardId: 1146241871, product: null,
     usb: DRACO_STOCK_NET_USB, stockIs: /^HGL/,
     // run.sh's in HGLRC's V1.0.0B02 and V2.0.0B03; .100 is their hotplug script's
     remotes: Object.freeze([[192, 168, 3, 99], [192, 168, 3, 100]]) }),

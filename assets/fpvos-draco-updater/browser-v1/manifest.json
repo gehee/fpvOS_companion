@@ -8,7 +8,6 @@
   "release": "2027.1.beta1",
   "build_config": "draco_defconfig",
   "supported_stock_firmware": [
-    "HGL_AirPro_V1.0.0B02",
     "HGL_GndPro_V2.0.0B02",
     "HGLRC_PRO_V2.0.0B03",
     "HGLRC_VRXPro_V2.0.0B04",
