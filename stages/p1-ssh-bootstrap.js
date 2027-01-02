@@ -30,8 +30,8 @@
 //
 // Every stock release surveyed has the same start_clean_system.sh (sha256
 // dc802e48...): P1 Air 1.0.44, 2.0.5, 2.0.6, 2.1.2, P1 ground 2.1.4,
-// SteadyDigital SD10P_V2.0.0B03, and the Draco A2 Pro Air's
-// SZ_AirPro_V2.0.0B02 and HGLRC_AirPro_V2.0.0B07.
+// SteadyDigital SD10P_V2.0.0B03, and the Draco A2 Pro Air's seven (its
+// bootstrap-v1/README.txt lists them).
 // Tested on a P1 HD VRX on stock 2.1.4 (fpvOS 7266654, 2026-12-17; the
 // installer from 4611b3b on reports its version, so the page takes it
 // without ?dev).
@@ -85,10 +85,11 @@ export const P1_SSH_BOARDS = Object.freeze({
     // run.sh's in HGLRC's V1.0.0B02 and V2.0.0B03; .100 is their hotplug script's
     remotes: Object.freeze([[192, 168, 3, 99], [192, 168, 3, 100]]) }),
   'draco-air': Object.freeze({ name: 'Draco A2 Pro Air', secret: DRACO_AIR_SSH_SECRET, base: new URL('../assets/fpvos-draco-air-updater/bootstrap-v1/', import.meta.url),
-    manifestSha256: 'a624e55f75a5b480ce3604a52d13f8e02462489fcdd5244b1c1d49cddaa438d7', boardId: 1145123408, product: 'A1_SKY',
-    // the unit as purchased (SZ_AirPro_V2.0.0B02) and HGLRC's upgrade
-    // (HGLRC_AirPro_V2.0.0B07) both sit at .98, unlike the P1's .99/.100
-    remotes: Object.freeze([[192, 168, 3, 98]]) }),
+    manifestSha256: '31878d16862de62c3ed1691ab3ecdf2857ac14d49202d235b4bd01f84364bb6c', boardId: 1145123408, product: null,
+    stockIs: /^(SZ_AirPro|HGLRC_AirPro|KAP_V|HGL_AirPro)/,
+    // the unit as purchased (SZ_AirPro_V2.0.0B02) sits at .98; every other
+    // surveyed release configures usb0 at .99, so both addresses are asked
+    remotes: Object.freeze([[192, 168, 3, 98], [192, 168, 3, 99]]) }),
   'draco-lite-air': Object.freeze({ name: 'Draco Lite Air', secret: DRACO_LITE_AIR_SSH_SECRET, base: new URL('../assets/fpvos-draco-lite-air-updater/bootstrap-v1/', import.meta.url),
     manifestSha256: '404aa79a93360a1f330b3081012d4f8b674d7db4fbe98d902a6b074f5c94e52e', boardId: 1145123404, product: null,
     // the Draco Lite Air's stock is the LITE+ (HGLRC_AirTurbo_V2.0.0B02 at .98
@@ -180,8 +181,9 @@ export function wrongStockOf(board, version, product = '') {
 
 // Where the other units on `board`'s USB id have their stock, when `board` has
 // none there: [{ secret, remotes }], each with the secret the app sends there.
-export function elsewhereOf(board) {
-  const own = P1_SSH_BOARDS[board], seen = new Set((own?.remotes ?? []).map(dotted)), places = new Map();
+// asked: the addresses `board`'s own secret could go to, when not all of them.
+export function elsewhereOf(board, asked = P1_SSH_BOARDS[board]?.remotes ?? []) {
+  const own = P1_SSH_BOARDS[board], seen = new Set(asked.map(dotted)), places = new Map();
   for (const b of Object.values(P1_SSH_BOARDS)) {
     if (!own || b === own || b.usb !== own.usb) continue;
     for (const r of b.remotes) {
@@ -314,6 +316,10 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
   const tar = ustar([[assets.staged, 0o700, assets.binary.bytes], ['fpvos-bootstrap.sh', 0o700, assets.launcher.bytes]]);
   const aborted = () => { if (signal?.aborted) throw Object.assign(new Error('Cancelled.'), { name: 'AbortError' }); };
   const loginRefused = (m) => /auth|password|permission denied/i.test(m);
+  // a released app's refusal of a request carrying an address it does not
+  // allow for this secret: it refuses the whole request when any address in
+  // it is not one of them (desktop/src/policy.rs)
+  const policyRefused = (m) => /is not for that unit, address or user/.test(m);
   let stock = '', stockVersion = '', stockProduct = '';
   // the logins to try, in order; the one stock takes is used after
   const logins = [auth].flat().filter(Boolean).flatMap((a) => (typeof a.password === 'string'
@@ -335,9 +341,10 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
   // which answered), in turn otherwise; the one that answers is used after.
   const board = P1_SSH_BOARDS[assets.manifest.board];
   const remotes = board?.remotes ?? [[192, 168, 3, 100]], link = linkTo(board?.usb ?? P1_STOCK_NET_USB);
-  const atOnce = (app.modules?.ssh ?? 0) >= 3, rounds = atOnce ? [remotes] : remotes.map((r) => [r]);
+  const atOnce = (app.modules?.ssh ?? 0) >= 3;
+  let rounds = atOnce ? [remotes] : remotes.map((r) => [r]);
   const wait1 = rounds.length > 1 ? 5000 : 10000;
-  let checked = null, last = '', remote = remotes[0];
+  let checked = null, last = '', remote = remotes[0], silent = '';
   for (let i = 1; i <= TRIES && !checked; i++) {
     for (const [r, ...others] of rounds) {
       if (checked) break;
@@ -363,6 +370,16 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
             login++; refused = true; aborted();
             continue;
           }
+          // An app that allows this secret at some of the board's addresses
+          // only refuses a request with any other in it: asked one by one, and
+          // one it refuses by itself is left out. The rest get all their tries
+          // (an SZ unit at .98 on a released app; a unit at .99 needs the next).
+          if (policyRefused(last) && remotes.length > 1) {
+            if (others.length) { rounds = remotes.map((one) => [one]); i--; break; }
+            rounds = rounds.filter(([one]) => one !== r);
+            if (rounds.length) { last = silent || last; break; }
+          }
+          if (notReached(last)) silent = last;
           if (!notReached(last)) throw new SshRefused(`no SSH to stock (${last})`);
         }
       }
@@ -378,7 +395,7 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
   // secret to one of them refuses them all. No answer, or an app that does not
   // allow it, changes nothing.
   if (!checked) {
-    for (const place of elsewhereOf(assets.manifest.board)) {
+    for (const place of elsewhereOf(assets.manifest.board, rounds.flat())) {
       const auths = [...logins.filter((l) => l.password), ...(app.secrets?.includes(place.secret) ? [{ secret: place.secret }] : [])];
       for (const [r, ...others] of atOnce ? [place.remotes] : place.remotes.map((a) => [a])) {
         for (const a of auths) {

@@ -26,7 +26,7 @@ const GND = { at: '192.168.3.100', product: 'P1_GND_COMMON', version: '2.1.4.rel
 
 // An app with stock `unit` on USB. As the real one does (desktop/src/policy.rs),
 // it refuses a secret for any address that is not its own, before connecting.
-const ALLOWED = { [P1_SSH_SECRET]: ['192.168.3.99', '192.168.3.100'], [DRACO_AIR_SSH_SECRET]: ['192.168.3.98'], [DRACO_LITE_AIR_SSH_SECRET]: ['192.168.3.98', '192.168.3.99'] };
+const ALLOWED = { [P1_SSH_SECRET]: ['192.168.3.99', '192.168.3.100'], [DRACO_AIR_SSH_SECRET]: ['192.168.3.98', '192.168.3.99'], [DRACO_LITE_AIR_SSH_SECRET]: ['192.168.3.98', '192.168.3.99'] };
 function appWith(unit, { secrets = Object.keys(ALLOWED), ssh = 3 } = {}) {
   const calls = [];
   return { calls, secrets, modules: { net: 1, ssh }, ssh: { exec: async (req) => {
@@ -138,9 +138,9 @@ test('its card says which camera it is for, and its recovery gets as long to com
 });
 
 test('elsewhere: only the same USB id\'s other addresses, with the secret of the unit there; none for units that share theirs', async () => {
-  // .99 is the V2.1.0 LITE+'s own address now, so it is no longer elsewhere
+  // the two air units own .98 and .99 between them, so only the P1's .100 is elsewhere
   assert.deepEqual(elsewhereOf('draco-lite-air'), [{ secret: P1_SSH_SECRET, remotes: [[192, 168, 3, 100]] }]);
-  assert.deepEqual(elsewhereOf('draco-air'), [{ secret: P1_SSH_SECRET, remotes: [[192, 168, 3, 100], [192, 168, 3, 99]] }]);
+  assert.deepEqual(elsewhereOf('draco-air'), [{ secret: P1_SSH_SECRET, remotes: [[192, 168, 3, 100]] }]);
   assert.deepEqual([elsewhereOf('draco'), elsewhereOf('skyzone-steadydigital'), elsewhereOf('none')], [[], [], []]);
   // each profile's secret is its board's
   for (const [load, board] of [[loadDracoBootstrap, 'draco'], [loadSteadyDigitalBootstrap, 'skyzone-steadydigital'], [loadP1AirBootstrap, 'p1-air'], [loadP1GndBootstrap, 'p1-gnd'], [loadDracoAirBootstrap, 'draco-air'], [loadDracoLiteAirBootstrap, 'draco-lite-air']]) {

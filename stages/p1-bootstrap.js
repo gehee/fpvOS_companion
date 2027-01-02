@@ -10,7 +10,7 @@ export const STEADYDIGITAL_RECOVERY_MANIFEST_SHA256 = 'd5f8c4f6f07f3a135b6caab95
 export const DRACO_RECOVERY_BASE = new URL('../assets/fpvos-draco-updater/browser-v1/', import.meta.url);
 export const DRACO_RECOVERY_MANIFEST_SHA256 = '46f7c305d5c66687d146992e42ef8f247477c5a0737af159f6f3435a180e25e6';
 export const DRACO_AIR_RECOVERY_BASE = new URL('../assets/fpvos-draco-air-updater/browser-v1/', import.meta.url);
-export const DRACO_AIR_RECOVERY_MANIFEST_SHA256 = 'e3ac1c44b83c89b5868ab9363926bc2981376cdf586eba6f03c370733d295e88';
+export const DRACO_AIR_RECOVERY_MANIFEST_SHA256 = '483c3534a16421db6806e647c24b13e81574f02eadd32b9c9bb8814b808de244';
 export const DRACO_LITE_AIR_RECOVERY_BASE = new URL('../assets/fpvos-draco-lite-air-updater/browser-v1/', import.meta.url);
 export const DRACO_LITE_AIR_RECOVERY_MANIFEST_SHA256 = 'c250242e227cef9efb737913a90a7441d257f1a55a2427f7dcae5ad2419f3a32';
 async function fetchBytes(name, limit, fetcher, signal, base = P1_RECOVERY_BASE, label = 'P1') {

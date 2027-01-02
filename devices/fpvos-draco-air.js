@@ -10,7 +10,9 @@
 // Factory calibration, the environment and U-Boot are never written.
 //
 // A stock unit enumerates as an Artosyn Sirius composite gadget (1d6b:0101,
-// the P1's own stock port, at 192.168.3.98), not on this service. Connect
+// the P1's own stock port; the purchased SZ build answers at 192.168.3.98 and
+// every other surveyed release configures usb0 at 192.168.3.99), not on this
+// service. Connect
 // recognises that port and prepares the unit from the browser (the Sirius
 // reboot packet into the U-Boot download gadget, then the fpvOS RAM recovery
 // over WebHID - the same v2 bootloader the Draco GND uses, whose stock U-Boot
