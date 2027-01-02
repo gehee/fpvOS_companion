@@ -17,8 +17,8 @@
   ],
   "files": {
     "kernel.img": {
-      "size": 5464064,
-      "sha256": "36a2cdc09c34183895e1bf6e3634210d7eaf8f5132748d8ef8da452a04ee9c5f",
+      "size": 4636160,
+      "sha256": "0bca077a3ced1891e15485087df8ab2cd112dca8937b8b97a79f845eadc1d3c0",
       "address": 608174080
     },
     "hglrc-draco-pro-air.dtb": {

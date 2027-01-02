@@ -315,6 +315,10 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
   const tar = ustar([[assets.staged, 0o700, assets.binary.bytes], ['fpvos-bootstrap.sh', 0o700, assets.launcher.bytes]]);
   const aborted = () => { if (signal?.aborted) throw Object.assign(new Error('Cancelled.'), { name: 'AbortError' }); };
   const loginRefused = (m) => /auth|password|permission denied/i.test(m);
+  // a released app's refusal of a request carrying an address it does not
+  // allow for this secret: it refuses the whole request when any address in
+  // it is not one of them (desktop/src/policy.rs)
+  const policyRefused = (m) => /is not for that unit, address or user/.test(m);
   let stock = '', stockVersion = '', stockProduct = '';
   // the logins to try, in order; the one stock takes is used after
   const logins = [auth].flat().filter(Boolean).flatMap((a) => (typeof a.password === 'string'
@@ -336,9 +340,10 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
   // which answered), in turn otherwise; the one that answers is used after.
   const board = P1_SSH_BOARDS[assets.manifest.board];
   const remotes = board?.remotes ?? [[192, 168, 3, 100]], link = linkTo(board?.usb ?? P1_STOCK_NET_USB);
-  const atOnce = (app.modules?.ssh ?? 0) >= 3, rounds = atOnce ? [remotes] : remotes.map((r) => [r]);
+  const atOnce = (app.modules?.ssh ?? 0) >= 3;
+  let rounds = atOnce ? [remotes] : remotes.map((r) => [r]);
   const wait1 = rounds.length > 1 ? 5000 : 10000;
-  let checked = null, last = '', remote = remotes[0];
+  let checked = null, last = '', remote = remotes[0], narrowed = false;
   for (let i = 1; i <= TRIES && !checked; i++) {
     for (const [r, ...others] of rounds) {
       if (checked) break;
@@ -363,6 +368,17 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
             }
             login++; refused = true; aborted();
             continue;
+          }
+          // An app that allows this secret at some of the board's addresses
+          // only refuses the whole request when any address in it is not one
+          // of them; one address per request gets past that, so fall back to
+          // asking them in turn (an SZ unit at .98 on a released app). The
+          // units at the newer address still need the next app release.
+          if (!narrowed && atOnce && policyRefused(last)) {
+            narrowed = true;
+            rounds = remotes.map((one) => [one]);
+            i--;
+            break;
           }
           if (!notReached(last)) throw new SshRefused(`no SSH to stock (${last})`);
         }

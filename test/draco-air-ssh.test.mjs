@@ -26,12 +26,12 @@ const GND = { at: '192.168.3.100', product: 'P1_GND_COMMON', version: '2.1.4.rel
 // An app with stock `unit` on USB. As the real one does (desktop/src/policy.rs),
 // it refuses a secret for any address that is not its own, before connecting.
 const ALLOWED = { [P1_SSH_SECRET]: ['192.168.3.99', '192.168.3.100'], [DRACO_AIR_SSH_SECRET]: ['192.168.3.98', '192.168.3.99'] };
-function appWith(unit, { secrets = Object.keys(ALLOWED), ssh = 3 } = {}) {
+function appWith(unit, { secrets = Object.keys(ALLOWED), ssh = 3, allowed = ALLOWED } = {}) {
   const calls = [];
   return { calls, secrets, modules: { net: 1, ssh }, ssh: { exec: async (req) => {
     calls.push(req);
     const at = [req.link.remote, ...(req.link.others ?? [])].map((r) => r.join('.'));
-    if (req.secret && !(secrets.includes(req.secret) && at.every((a) => ALLOWED[req.secret].includes(a)))) throw new Error(`The app's "${req.secret}" is not for that unit, address or user.`);
+    if (req.secret && !(secrets.includes(req.secret) && at.every((a) => (allowed[req.secret] ?? []).includes(a)))) throw new Error(`The app's "${req.secret}" is not for that unit, address or user.`);
     if (!at.includes(unit?.at)) throw new Error(`no answer from ${at.join(' or ')}:22`);
     // as the real app's network layer does: say which address the unit answered at
     if (unit?.at) req.onEvent?.({ remote: unit.at.split('.').map(Number) });
@@ -100,6 +100,20 @@ test('the other unit\'s address is asked with a typed password too; one stock do
   const app = appWith(P1, { secrets: [] }), exec = app.ssh.exec;
   app.ssh.exec = async (req) => { const r = await exec(req); if (req.password !== 'right') throw new Error('the unit did not accept the password'); return r; };
   await assert.rejects(stage(app, loadDracoAirBootstrap, { password: 'wrong,right' }), (e) => e.wrongUnit?.is === 'P1 Air');
+});
+
+test('a released app that allows this secret at .98 only: the wide request is refused, one address at a time stages the SZ unit', async () => {
+  // Companion 1.2.10-preview's address list, as gehee simulated it: the
+  // draco-air secret at .98 only, and it refuses the whole request when any
+  // address in it is not allowed — the SZ B02 unit must still stage.
+  const released = { [P1_SSH_SECRET]: ['192.168.3.99', '192.168.3.100'], [DRACO_AIR_SSH_SECRET]: ['192.168.3.98'] };
+  const app = appWith(AIR, { ssh: 3, allowed: released });
+  await stage(app, loadDracoAirBootstrap, { secret: DRACO_AIR_SSH_SECRET });
+  const wide = app.calls.find((c) => (c.link.others ?? []).length);
+  assert.ok(wide, "the board's addresses went in one request first");
+  assert.ok(app.calls.some((c) => !c.input && !/reboot/.test(c.command) && !(c.link.others ?? []).length),
+    'then the check went one address at a time');
+  for (const c of app.calls.slice(-2)) assert.deepEqual(c.link.remote, [192, 168, 3, 98]);
 });
 
 test('an app that does not let the other address be asked, or no answer there: refused as before (the bootloader steps)', async () => {
