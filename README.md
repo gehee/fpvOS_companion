@@ -104,7 +104,7 @@ image without a version check, so other Lite versions may work).
 | BETAFPV P1 HD VRX (Nano) | 2.0.8, 2.1.4 | ☑️ | ☑️ | ☑️ | verified: installed from /preview1/ (2026.12.beta1-fe529882) and released as 2026.11.beta1; the same recovery; its bundle is `fpvos-p1-hd-vrx` |
 | Skyzone SteadyDigital | SD10P_V2.0.0B03 | ✅ | ✅ | ✅ | macOS (2026-11-22) and Windows (2026-11-23) through the fpvOS Recovery app: stock → recovery → install, display and video working; fpvOS goes to the bank stock is not running from, stock kept on the other |
 | HGLRC Draco VRX | HGL_AirPro_V1.0.0B02, HGL_GndPro_V2.0.0B02, HGLRC_PRO_V2.0.0B03, HGLRC_VRXPro_V2.0.0B04, HGLRC_VRXPro_V2.0.0B05, HGLRC_VRXPro_V2.0.0B07 | ✅ | ☑️ | ☑️ | Linux: stock → recovery → install from this page 2026-12-15, display and video working at 1080p60; fpvOS goes to the bank stock is not running from, stock kept on the other. The same v2 bootloader and Sirius port as the SteadyDigital's. All six official builds are accepted - B07 the one that ran on hardware, the other five from their packages' parsed checks, not yet run |
-| HGLRC Draco A2 Pro Air | SZ_AirPro_V2.0.0B02, HGLRC_AirPro_V2.0.0B07 | ✅ | ☑️ | ☑️ | Linux: stock B02 → fpvOS over stock's USB network (the check, the staging and the restart into the installer), then re-flashed from fpvOS recovery, 2026-12-26; fpvOS went to the bank stock was not running from, stock B02 kept on the other. Stock's Sirius port is the P1's own (1d6b:0101) at 192.168.3.98, so Connect asks which unit; its v2 bootloader carries the Draco VRX's own fingerprint hashes. Not run yet: an install from start to end through this page or the desktop app, and any install from stock B07, whose checks were read from HGLRC's package. Only for a unit with the A2 camera: the A1 camera is not supported yet |
+| HGLRC Draco A2 Pro Air | SZ_AirPro_V2.0.0B02, HGLRC_AirPro_V2.0.0B07, HGLRC_AirPro_V2.1.0B04, KAP_V2.0.0B05, KAP_V2.0.0B03, HGL_AirPro_V2.0.0B02, HGL_AirPro_V1.0.0B02 | ✅ | ☑️ | ☑️ | Linux: stock B02 → fpvOS over stock's USB network (the check, the staging and the restart into the installer), then re-flashed from fpvOS recovery, 2026-12-26; fpvOS went to the bank stock was not running from, stock B02 kept on the other. Stock's Sirius port is the P1's own (1d6b:0101), at 192.168.3.98 on SZ_AirPro_V2.0.0B02 and 192.168.3.99 on the others, so Connect asks which unit; its v2 bootloader carries the Draco VRX's own fingerprint hashes. By MasterCG, 2027-01-02: from stock HGLRC_AirPro_V2.1.0B04 over stock's USB network, and from stock B02 through the bootloader and the recovery. Not confirmed yet: an install from start to end through this page or the desktop app. Not run yet: the other five stock versions, whose checks were read from their packages. Only for a unit with the A2 camera: the A1 camera is not supported yet |
 | HGLRC Draco Lite Air | HGLRC_AirTurbo_V2.0.0B02, HGLRC_AirTurbo_V2.1.0B01, HGLRC_TURBO_V2.0.0B01 | ✅ | ☑️ | ☑️ | Linux, by MasterCG on one unit, 2027-01-01: stock B02 → fpvOS over stock's USB network (19-27 s), Switch to stock and fpvOS again; the same from the V2.1.0 LITE+ (hardware V1.1), whose stock answers at 192.168.3.99; and from the bootloader through the recovery (35 s). fpvOS goes to the bank stock is not running from, stock kept on the other. Stock's Sirius port is the P1's own (1d6b:0101), so Connect asks which unit. Its stock names its product as the P1 Air's does (2.0.0) or the Draco A2 Pro Air's (V2.1.0), so its version and its settings' names tell it from them. Not run on a unit yet: the TURBO build, and the recovery's check of whose stock is in flash as it is now (it was run on HGLRC's and BETAFPV's packages: the V2.1.0 LITE+ goes on, a Pro Air, a P1 Air and the P1 ground units are refused by name). SC231AI camera, or the OS04J10 (A2) module |
 
 A Lite was flashed to fpvOS beta3 on hardware (2026-10-08), but its stock
@@ -169,12 +169,13 @@ kernel/DTB back from the unit's original backups. See
    The page installs it, reboots and checks the running package's SHA-256.
 
 In the desktop app the SteadyDigital (SD10P_V2.0.0B03), the Draco
-(any of its six official stock builds) and the Draco A2 Pro Air (SZ_AirPro_V2.0.0B02 or
-HGLRC_AirPro_V2.0.0B07, at 192.168.3.98) skip steps 1 and 2: the app sends fpvOS's installer
+(any of its six official stock builds) and the Draco A2 Pro Air (any of
+the seven stock versions in the table; those at 192.168.3.99 need an app newer than
+1.2.10-preview) skip steps 1 and 2: the app sends fpvOS's installer
 over stock's USB network (SSH), and stock restarts into it. Any other stock
 version goes by the steps above. The SteadyDigital's and the Draco's have run on hardware: the
 SteadyDigital's on macOS (under a minute), the Draco's on Windows. The Draco A2 Pro Air's
-has run from stock B02 only, by its own steps outside the app (Linux).
+has run from stock B02 and V2.1.0B04 (Linux).
 
 The P1 Air, the P1 ground units and the Draco A2 Pro Air look the same on USB, so
 Connect asks which one it is. Told wrong, the install stops before anything is

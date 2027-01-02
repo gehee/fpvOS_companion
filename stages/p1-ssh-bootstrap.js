@@ -30,8 +30,8 @@
 //
 // Every stock release surveyed has the same start_clean_system.sh (sha256
 // dc802e48...): P1 Air 1.0.44, 2.0.5, 2.0.6, 2.1.2, P1 ground 2.1.4,
-// SteadyDigital SD10P_V2.0.0B03, and the Draco A2 Pro Air's
-// SZ_AirPro_V2.0.0B02 and HGLRC_AirPro_V2.0.0B07.
+// SteadyDigital SD10P_V2.0.0B03, and the Draco A2 Pro Air's seven (its
+// bootstrap-v1/README.txt lists them).
 // Tested on a P1 HD VRX on stock 2.1.4 (fpvOS 7266654, 2026-12-17; the
 // installer from 4611b3b on reports its version, so the page takes it
 // without ?dev).
@@ -181,8 +181,9 @@ export function wrongStockOf(board, version, product = '') {
 
 // Where the other units on `board`'s USB id have their stock, when `board` has
 // none there: [{ secret, remotes }], each with the secret the app sends there.
-export function elsewhereOf(board) {
-  const own = P1_SSH_BOARDS[board], seen = new Set((own?.remotes ?? []).map(dotted)), places = new Map();
+// asked: the addresses `board`'s own secret could go to, when not all of them.
+export function elsewhereOf(board, asked = P1_SSH_BOARDS[board]?.remotes ?? []) {
+  const own = P1_SSH_BOARDS[board], seen = new Set(asked.map(dotted)), places = new Map();
   for (const b of Object.values(P1_SSH_BOARDS)) {
     if (!own || b === own || b.usb !== own.usb) continue;
     for (const r of b.remotes) {
@@ -343,7 +344,7 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
   const atOnce = (app.modules?.ssh ?? 0) >= 3;
   let rounds = atOnce ? [remotes] : remotes.map((r) => [r]);
   const wait1 = rounds.length > 1 ? 5000 : 10000;
-  let checked = null, last = '', remote = remotes[0], narrowed = false;
+  let checked = null, last = '', remote = remotes[0], silent = '';
   for (let i = 1; i <= TRIES && !checked; i++) {
     for (const [r, ...others] of rounds) {
       if (checked) break;
@@ -370,16 +371,15 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
             continue;
           }
           // An app that allows this secret at some of the board's addresses
-          // only refuses the whole request when any address in it is not one
-          // of them; one address per request gets past that, so fall back to
-          // asking them in turn (an SZ unit at .98 on a released app). The
-          // units at the newer address still need the next app release.
-          if (!narrowed && atOnce && policyRefused(last)) {
-            narrowed = true;
-            rounds = remotes.map((one) => [one]);
-            i--;
-            break;
+          // only refuses a request with any other in it: asked one by one, and
+          // one it refuses by itself is left out. The rest get all their tries
+          // (an SZ unit at .98 on a released app; a unit at .99 needs the next).
+          if (policyRefused(last) && remotes.length > 1) {
+            if (others.length) { rounds = remotes.map((one) => [one]); i--; break; }
+            rounds = rounds.filter(([one]) => one !== r);
+            if (rounds.length) { last = silent || last; break; }
           }
+          if (notReached(last)) silent = last;
           if (!notReached(last)) throw new SshRefused(`no SSH to stock (${last})`);
         }
       }
@@ -395,7 +395,7 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
   // secret to one of them refuses them all. No answer, or an app that does not
   // allow it, changes nothing.
   if (!checked) {
-    for (const place of elsewhereOf(assets.manifest.board)) {
+    for (const place of elsewhereOf(assets.manifest.board, rounds.flat())) {
       const auths = [...logins.filter((l) => l.password), ...(app.secrets?.includes(place.secret) ? [{ secret: place.secret }] : [])];
       for (const [r, ...others] of atOnce ? [place.remotes] : place.remotes.map((a) => [a])) {
         for (const a of auths) {

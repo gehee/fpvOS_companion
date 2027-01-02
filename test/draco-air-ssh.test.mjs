@@ -116,6 +116,28 @@ test('a released app that allows this secret at .98 only: the wide request is re
   for (const c of app.calls.slice(-2)) assert.deepEqual(c.link.remote, [192, 168, 3, 98]);
 });
 
+test('a released app, .98 only: a unit slow to answer gets every try, and another unit chosen by mistake is still named', async () => {
+  const released = { ...ALLOWED, [DRACO_AIR_SSH_SECRET]: ['192.168.3.98'] };
+  for (const ssh of [2, 3]) {
+    // its SSH not up yet for the first two tries
+    const slow = appWith(AIR, { ssh, allowed: released }), exec = slow.ssh.exec;
+    let silent = 2;
+    slow.ssh.exec = async (req) => { const r = await exec(req); if (silent-- > 0) throw new Error('no answer from 192.168.3.98:22'); return r; };
+    await stage(slow, loadDracoAirBootstrap, { secret: DRACO_AIR_SSH_SECRET });
+    assert.ok(slow.calls.some((c) => c.input), 'staged');
+    const refused = slow.calls.filter((c) => [c.link.remote, ...(c.link.others ?? [])].some((r) => r[3] === 99));
+    assert.equal(refused.length, ssh === 3 ? 2 : 1, 'the refused address is not asked again');
+    for (const unit of [P1, P1_OLD, GND]) {
+      const app = appWith(unit, { ssh, allowed: released });
+      await assert.rejects(stage(app, loadDracoAirBootstrap, { secret: DRACO_AIR_SSH_SECRET }), (e) => !(e instanceof SshRefused) && !!e.wrongUnit, `${unit.product} at ${unit.at}, ssh ${ssh}`);
+      assert.ok(app.calls.every((c) => !c.input && !/reboot/.test(c.command)), 'the read-only check alone');
+    }
+    // a unit at .99 cannot be reached with this app: refused, and not taken for another
+    await assert.rejects(stage(appWith(AIR_V210, { ssh, allowed: released }), loadDracoAirBootstrap, { secret: DRACO_AIR_SSH_SECRET }),
+      (e) => e instanceof SshRefused && /did not answer SSH/.test(e.message));
+  }
+});
+
 test('an app that does not let the other address be asked, or no answer there: refused as before (the bootloader steps)', async () => {
   // an app from before this unit: it has no secret for it, and the P1's own addresses go on working
   const old = appWith(AIR, { secrets: [P1_SSH_SECRET] });
